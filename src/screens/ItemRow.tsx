@@ -1,0 +1,24 @@
+import React from 'react';
+import { Pressable, View } from 'react-native';
+import { useApp } from '../app-context';
+import { Item } from '../db';
+import { peso, qtyText } from '../format';
+import { Photo, T } from '../ui';
+
+export const ItemRow = React.memo(function ItemRow({ item, onPress }: { item: Item; onPress(): void }) {
+  const { colors } = useApp();
+  const low = item.stock <= item.low_at;
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress}
+      style={({ pressed }) => ({ flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: colors.card, borderRadius: 14, padding: 10, opacity: pressed ? 0.7 : 1 })}>
+      <Photo name={item.thumb} size={72} />
+      <View style={{ flex: 1 }}>
+        <T bold size={20}>{item.name}</T>
+        <T size={22}>{peso(item.price)}{item.unit === 'kg' ? ' / kg' : ''}</T>
+        <T color={low ? colors.warn : colors.muted} bold={low}>
+          {low ? 'Low: ' : ''}{qtyText(item.stock)} {item.unit === 'kg' ? 'kg' : 'pcs'} left
+        </T>
+      </View>
+    </Pressable>
+  );
+});
