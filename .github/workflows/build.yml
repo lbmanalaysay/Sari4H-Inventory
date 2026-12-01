@@ -1,19 +1,28 @@
 name: Build APK
+
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
+
 permissions:
-  contents: read
+  contents: write
+
 concurrency:
   group: build-apk
   cancel-in-progress: true
+
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
+
       - name: Check signing secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -24,21 +33,30 @@ jobs:
             exit 1
           fi
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
-      - uses: actions/setup-node@v7
+
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-java@v6
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - run: npm ci
+
       - run: npm run typecheck
+
       - run: npm test
+
       - name: Give each build a higher version number
-        run: node -e 'const fs=require("fs");const a=require("./app.json");a.expo.android.versionCode=Number(process.env.GITHUB_RUN_NUMBER);fs.writeFileSync("app.json",JSON.stringify(a,null,2))'
+        run: |
+          node -e 'const fs=require("fs");const a=require("./app.json");a.expo.android.versionCode=Number(process.env.GITHUB_RUN_NUMBER);fs.writeFileSync("app.json",JSON.stringify(a,null,2))'
+
       - name: Create the Android project
         run: npx expo prebuild --platform android --no-install
+
       - name: Build the APK
         working-directory: android
         env:
@@ -50,10 +68,23 @@ jobs:
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias=tindahan \
             -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
+
       - name: Rename the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk "tindahan-$GITHUB_RUN_NUMBER.apk"
-      - uses: actions/upload-artifact@v7
+        run: |
+          APK_NAME="tindahan-${GITHUB_REF_NAME:-build-${GITHUB_RUN_NUMBER}}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          echo "APK_NAME=$APK_NAME" >> $GITHUB_ENV
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
         with:
           name: tindahan-apk
-          path: tindahan-*.apk
+          path: ${{ env.APK_NAME }}
           if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: ${{ env.APK_NAME }}
