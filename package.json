@@ -11,21 +11,38 @@
     "expo-haptics": "~58.0.8",
     "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
+    "expo-sharing": "~58.0.24",
     "expo-sqlite": "~58.0.18",
     "expo-status-bar": "~58.0.5",
+    "fflate": "^0.8.3",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-safe-area-context": "~5.11.1"
   },
   "devDependencies": {
+    "@testing-library/react-native": "^14.1.1",
+    "@types/jest": "^30.0.0",
     "@types/react": "~19.3.0",
+    "jest-expo": "~58.0.16",
+    "react-test-renderer": "^19.3.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/db.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:ui": "jest"
   },
-  "private": true
+  "private": true,
+  "jest": {
+    "preset": "jest-expo",
+    "roots": [
+      "<rootDir>/ui-tests"
+    ],
+    "setupFilesAfterEnv": [
+      "<rootDir>/ui-tests/setup.tsx"
+    ],
+    "testTimeout": 30000
+  }
 }

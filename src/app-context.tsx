@@ -1,6 +1,7 @@
 import { useAudioPlayer } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import { useSQLiteContext } from 'expo-sqlite';
+import type { Db } from './db';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export const SCALES = [0.85, 1, 1.15, 1.3, 1.5];
@@ -10,8 +11,17 @@ export interface Settings {
   buttonStep: number;
   sound: boolean;
   vibrate: boolean;
+  loadMarkup: number; // centavos added to each e-load
+  feeStep: number; // GCash fee is charged for every step of this size (centavos)
+  feePerStep: number; // centavos
+  remindDays: number; // utang older than this is shown as "collect soon"
+  expiryDays: number; // warn this many days before an item expires
+  lastBackup: number; // time of the last backup, 0 = never
 }
-const DEFAULTS: Settings = { dark: true, textStep: 1, buttonStep: 1, sound: true, vibrate: true };
+const DEFAULTS: Settings = {
+  dark: true, textStep: 1, buttonStep: 1, sound: true, vibrate: true,
+  loadMarkup: 0, feeStep: 50000, feePerStep: 0, remindDays: 30, expiryDays: 30, lastBackup: 0,
+};
 
 const darkColors = {
   bg: '#111418', card: '#1c2128', text: '#f2f4f7', muted: '#aab4c0', border: '#56616e',
@@ -31,11 +41,13 @@ interface Value {
   font(size: number): number;
   size(height: number): number;
   feedback(): void;
+  restart(): void; // reopens the app's data, used after a restore
 }
 const Ctx = createContext<Value | null>(null);
 export const useApp = () => useContext(Ctx)!;
+export const useDb = () => useSQLiteContext() as unknown as Db;
 
-export function AppProvider({ children }: { children: React.ReactNode }) {
+export function AppProvider({ children, restart }: { children: React.ReactNode; restart(): void }) {
   const db = useSQLiteContext();
   const [settings, setSettings] = useState<Settings | null>(null);
   const beep = useAudioPlayer(require('../assets/beep.wav'));
@@ -60,12 +72,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [settings, beep]);
 
   const value = useMemo<Value | null>(() => settings && ({
-    settings, update, feedback,
+    settings, update, feedback, restart,
     colors: settings.dark ? darkColors : lightColors,
     font: (n) => Math.round(n * SCALES[settings.textStep]),
     // Buttons never shrink below an easy-to-tap size, and grow with the text so labels fit.
     size: (n) => Math.max(48, Math.round(n * SCALES[settings.buttonStep])),
-  }), [settings, update, feedback]);
+  }), [settings, update, feedback, restart]);
 
   return value ? <Ctx.Provider value={value}>{children}</Ctx.Provider> : null;
 }

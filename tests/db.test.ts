@@ -1,25 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
-import { Db, findByBarcode, migrate, recordSale, removeItem, salesBetween, saveItem, searchItems, voidSale, ItemInput } from '../src/db';
+import { findByBarcode, migrate, MIGRATIONS, recordSale, removeItem, salesBetween, saveItem, searchItems, voidSale, ItemInput } from '../src/db';
 import { parseMoney, peso } from '../src/format';
+import { open } from './helpers';
 
-function open(): Db {
-  const s = new DatabaseSync(':memory:');
-  const db: Db = {
-    execAsync: async (q) => { s.exec(q); },
-    runAsync: async (q, p) => { const r = s.prepare(q).run(...p); return { lastInsertRowId: Number(r.lastInsertRowid), changes: Number(r.changes) }; },
-    getAllAsync: async (q, p) => s.prepare(q).all(...p) as never,
-    getFirstAsync: async (q, p) => (s.prepare(q).get(...p) ?? null) as never,
-    withExclusiveTransactionAsync: async (task) => {
-      s.exec('BEGIN');
-      try { await task(db); s.exec('COMMIT'); } catch (e) { s.exec('ROLLBACK'); throw e; }
-    },
-  };
-  return db;
-}
 const base: ItemInput = { name: 'Coffee', barcode: '0123456789012', unit: 'pc', price: 1200, cost: 900, stock: 30000, low_at: 5000,
-  pack_size: 10, pack_price: 11000, pack_barcode: '4800000000001', photo: null, thumb: null };
+  pack_size: 10, pack_price: 11000, pack_barcode: '4800000000001', photo: null, thumb: null, expiry: null, fav: 0 };
 
 test('items, barcodes, selling, voiding', async () => {
   const db = open();

@@ -1,4 +1,4 @@
-import { cleanBarcode, lineTotal } from './format';
+import { cleanBarcode, lineTotal, qtyText, validIsoDate } from './format';
 
 type Param = string | number | null;
 export interface Db {
@@ -23,6 +23,8 @@ export interface ItemInput {
   pack_barcode: string | null;
   photo: string | null;
   thumb: string | null;
+  expiry: string | null; // YYYY-MM-DD
+  fav: number; // 1 = shown as a quick button on the Sell screen
 }
 export interface Item extends ItemInput {
   id: number;
@@ -31,6 +33,7 @@ export interface CartLine {
   item: Item;
   pack: boolean;
   qty: number; // thousandths
+  price?: number | null; // one-time price per unit for this sale only (centavos)
   amount: number | null; // set when the customer buys by peso amount ("20 pesos of rice")
 }
 export interface Sale {
@@ -39,6 +42,9 @@ export interface Sale {
   total: number;
   cash: number;
   voided_at: number | null;
+  kind: 'cash' | 'utang';
+  person_id: number | null;
+  person_name?: string | null;
 }
 export interface SaleLine {
   id: number;
@@ -52,7 +58,7 @@ export interface SaleLine {
 }
 
 // To change the database later, add a new entry. Never edit an old one: phones already ran it.
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `CREATE TABLE items (
      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, barcode TEXT, unit TEXT NOT NULL,
      price INTEGER NOT NULL, cost INTEGER NOT NULL DEFAULT 0, stock INTEGER NOT NULL DEFAULT 0,
@@ -70,7 +76,39 @@ const MIGRATIONS = [
      stock_used INTEGER NOT NULL);
    CREATE INDEX sale_lines_sale ON sale_lines(sale_id);
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  // Stage 2: utang, load and GCash, expenses, expiry dates, quick items.
+  `ALTER TABLE items ADD COLUMN expiry TEXT;
+   ALTER TABLE items ADD COLUMN fav INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE sales ADD COLUMN kind TEXT NOT NULL DEFAULT 'cash';
+   ALTER TABLE sales ADD COLUMN person_id INTEGER;
+   CREATE TABLE persons (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, limit_amount INTEGER,
+     created_at INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+   CREATE TABLE debt_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES persons(id),
+     created_at INTEGER NOT NULL, description TEXT NOT NULL, amount INTEGER NOT NULL, paid INTEGER NOT NULL DEFAULT 0,
+     sale_id INTEGER, load_id INTEGER, voided_at INTEGER);
+   CREATE INDEX debt_person ON debt_entries(person_id, created_at);
+   CREATE INDEX debt_sale ON debt_entries(sale_id);
+   CREATE TABLE payments (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES persons(id),
+     created_at INTEGER NOT NULL, amount INTEGER NOT NULL, note TEXT, voided_at INTEGER);
+   CREATE INDEX payments_person ON payments(person_id, created_at);
+   CREATE TABLE payment_allocations (payment_id INTEGER NOT NULL REFERENCES payments(id),
+     entry_id INTEGER NOT NULL REFERENCES debt_entries(id), amount INTEGER NOT NULL);
+   CREATE INDEX alloc_payment ON payment_allocations(payment_id);
+   CREATE TABLE wallets (key TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, low_at INTEGER NOT NULL DEFAULT 0);
+   INSERT INTO wallets (key, balance, low_at) VALUES ('gcash', 0, 50000), ('smart', 0, 10000), ('globe', 0, 10000), ('dito', 0, 10000);
+   CREATE TABLE load_tx (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, kind TEXT NOT NULL,
+     provider TEXT NOT NULL, number TEXT, amount INTEGER NOT NULL, fee INTEGER NOT NULL DEFAULT 0, ref TEXT, receipt TEXT,
+     note TEXT, person_id INTEGER, wallet_delta INTEGER NOT NULL, voided_at INTEGER);
+   CREATE INDEX load_date ON load_tx(created_at);
+   CREATE INDEX load_ref ON load_tx(ref);
+   CREATE TABLE expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, amount INTEGER NOT NULL,
+     note TEXT NOT NULL, voided_at INTEGER);
+   CREATE INDEX expenses_date ON expenses(created_at);`,
+  `CREATE TABLE price_history (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, changed_at INTEGER NOT NULL,
+     old_price INTEGER NOT NULL, new_price INTEGER NOT NULL, old_cost INTEGER NOT NULL, new_cost INTEGER NOT NULL);
+   CREATE INDEX price_history_item ON price_history(item_id, changed_at);`,
 ];
+export const SCHEMA_VERSION = MIGRATIONS.length;
 
 export async function migrate(db: Db) {
   await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
@@ -103,10 +141,16 @@ export async function findByBarcode(db: Db, code: string) {
   return item ? { item, pack: item.pack_barcode === c && !!item.pack_size } : null;
 }
 
+export async function priceHistory(db: Db, itemId: number, limit = 5) {
+  return db.getAllAsync<{ changed_at: number; old_price: number; new_price: number; old_cost: number; new_cost: number }>(
+    'SELECT changed_at,old_price,new_price,old_cost,new_cost FROM price_history WHERE item_id = ? ORDER BY changed_at DESC, id DESC LIMIT ?', [itemId, limit]);
+}
+
 export async function saveItem(db: Db, input: ItemInput, id?: number) {
   const barcode = input.barcode ? cleanBarcode(input.barcode) || null : null;
   const packBarcode = input.pack_size && input.pack_barcode ? cleanBarcode(input.pack_barcode) || null : null;
   if (!input.name.trim()) throw new Error('Please type the item name.');
+  if (input.expiry && !validIsoDate(input.expiry)) throw new Error('The expiry date must look like 2026-12-31.');
   if (barcode && barcode === packBarcode) throw new Error('Piece and pack barcodes must be different.');
   for (const code of [barcode, packBarcode]) {
     if (!code) continue;
@@ -115,10 +159,15 @@ export async function saveItem(db: Db, input: ItemInput, id?: number) {
   }
   const values: Param[] = [
     input.name.trim(), barcode, input.unit, input.price, input.cost, input.stock, input.low_at,
-    input.pack_size, input.pack_price, packBarcode, input.photo, input.thumb,
+    input.pack_size, input.pack_price, packBarcode, input.photo, input.thumb, input.expiry || null, input.fav ? 1 : 0,
   ];
-  const cols = 'name,barcode,unit,price,cost,stock,low_at,pack_size,pack_price,pack_barcode,photo,thumb'.split(',');
+  const cols = 'name,barcode,unit,price,cost,stock,low_at,pack_size,pack_price,pack_barcode,photo,thumb,expiry,fav'.split(',');
   if (id) {
+    const old = await db.getFirstAsync<{ price: number; cost: number }>('SELECT price, cost FROM items WHERE id = ?', [id]);
+    if (old && (old.price !== input.price || old.cost !== input.cost)) {
+      await db.runAsync('INSERT INTO price_history (item_id,changed_at,old_price,new_price,old_cost,new_cost) VALUES (?,?,?,?,?,?)',
+        [id, Date.now(), old.price, input.price, old.cost, input.cost]);
+    }
     await db.runAsync(`UPDATE items SET ${cols.map((c) => c + ' = ?').join(',')} WHERE id = ?`, [...values, id]);
     return id;
   }
@@ -132,22 +181,34 @@ export async function saveItem(db: Db, input: ItemInput, id?: number) {
 /** Items are hidden, not erased, so old sales stay intact. Their barcodes become free again. */
 export async function removeItem(db: Db, id: number) {
   await db.runAsync(
-    'UPDATE items SET archived = 1, barcode = NULL, pack_barcode = NULL, photo = NULL, thumb = NULL WHERE id = ?',
+    'UPDATE items SET archived = 1, fav = 0, barcode = NULL, pack_barcode = NULL, photo = NULL, thumb = NULL WHERE id = ?',
     [id],
   );
 }
 
-export const unitPrice = (l: Pick<CartLine, 'item' | 'pack'>) => (l.pack ? l.item.pack_price ?? 0 : l.item.price);
+export const unitPrice = (l: Pick<CartLine, 'item' | 'pack'> & { price?: number | null }) =>
+  l.price ?? (l.pack ? l.item.pack_price ?? 0 : l.item.price);
 export const cartLineTotal = (l: CartLine) => l.amount ?? lineTotal(unitPrice(l), l.qty);
 export const stockUsed = (l: CartLine) => (l.pack ? l.qty * (l.item.pack_size ?? 1) : l.qty);
 
-export async function recordSale(db: Db, cart: CartLine[], cash: number, now = Date.now()) {
+export const lineLabel = (l: CartLine) =>
+  `${qtyText(l.qty)} ${l.pack ? 'pack' : l.item.unit === 'kg' ? 'kg' : 'pc'} ${l.item.name}`;
+
+/** Saves a cash sale, or a sale charged to a person's utang when `personId` is given. */
+export async function recordSale(db: Db, cart: CartLine[], cash: number, now = Date.now(), personId?: number) {
   if (!cart.length) throw new Error('The cart is empty.');
   const total = cart.reduce((s, l) => s + cartLineTotal(l), 0);
-  if (cash < total) throw new Error('Cash is less than the total.');
+  if (!personId && cash < total) throw new Error('Cash is less than the total.');
   let saleId = 0;
   await db.withExclusiveTransactionAsync(async (tx) => {
-    const sale = await tx.runAsync('INSERT INTO sales (created_at,total,cash) VALUES (?,?,?)', [now, total, cash]);
+    if (personId) {
+      const p = await tx.getFirstAsync('SELECT id FROM persons WHERE id = ? AND archived = 0', [personId]);
+      if (!p) throw new Error('That person is not in the utang list.');
+    }
+    const sale = await tx.runAsync(
+      'INSERT INTO sales (created_at,total,cash,kind,person_id) VALUES (?,?,?,?,?)',
+      [now, total, personId ? 0 : cash, personId ? 'utang' : 'cash', personId ?? null],
+    );
     saleId = sale.lastInsertRowId;
     for (const l of cart) {
       const used = stockUsed(l);
@@ -158,6 +219,12 @@ export async function recordSale(db: Db, cart: CartLine[], cash: number, now = D
           lineTotal(l.item.cost, used), cartLineTotal(l), used],
       );
       await tx.runAsync('UPDATE items SET stock = stock - ? WHERE id = ?', [used, l.item.id]);
+      if (personId) {
+        await tx.runAsync(
+          'INSERT INTO debt_entries (person_id,created_at,description,amount,sale_id) VALUES (?,?,?,?,?)',
+          [personId, now, lineLabel(l), cartLineTotal(l), saleId],
+        );
+      }
     }
   });
   return saleId;
@@ -166,8 +233,14 @@ export async function recordSale(db: Db, cart: CartLine[], cash: number, now = D
 /** Cancels a sale and puts the stock back. Doing it twice has no extra effect. */
 export async function voidSale(db: Db, saleId: number, now = Date.now()) {
   await db.withExclusiveTransactionAsync(async (tx) => {
+    const paid = await tx.getFirstAsync(
+      'SELECT id FROM debt_entries WHERE sale_id = ? AND voided_at IS NULL AND paid > 0', [saleId]);
+    if (paid) {
+      throw new Error('Part of this utang was already paid. Cancel the payment first (open the person in Utang), then cancel the sale.');
+    }
     const r = await tx.runAsync('UPDATE sales SET voided_at = ? WHERE id = ? AND voided_at IS NULL', [now, saleId]);
     if (!r.changes) return;
+    await tx.runAsync('UPDATE debt_entries SET voided_at = ? WHERE sale_id = ? AND voided_at IS NULL', [now, saleId]);
     await tx.runAsync(
       `UPDATE items SET stock = stock + (SELECT SUM(stock_used) FROM sale_lines WHERE sale_id = ? AND item_id = items.id)
        WHERE id IN (SELECT item_id FROM sale_lines WHERE sale_id = ?)`,
@@ -178,7 +251,8 @@ export async function voidSale(db: Db, saleId: number, now = Date.now()) {
 
 export async function salesBetween(db: Db, from: number, to: number) {
   const sales = await db.getAllAsync<Sale>(
-    'SELECT * FROM sales WHERE created_at >= ? AND created_at < ? ORDER BY created_at DESC',
+    `SELECT s.*, p.name AS person_name FROM sales s LEFT JOIN persons p ON p.id = s.person_id
+     WHERE s.created_at >= ? AND s.created_at < ? ORDER BY s.created_at DESC`,
     [from, to],
   );
   const lines = await db.getAllAsync<SaleLine>(
@@ -187,4 +261,8 @@ export async function salesBetween(db: Db, from: number, to: number) {
     [from, to],
   );
   return sales.map((s) => ({ ...s, lines: lines.filter((l) => l.sale_id === s.id) }));
+}
+
+export async function quickItems(db: Db) {
+  return db.getAllAsync<Item>('SELECT * FROM items WHERE archived = 0 AND fav = 1 ORDER BY name COLLATE NOCASE', []);
 }

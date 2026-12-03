@@ -2,12 +2,14 @@ import React from 'react';
 import { Pressable, View } from 'react-native';
 import { useApp } from '../app-context';
 import { Item } from '../db';
-import { peso, qtyText } from '../format';
+import { fmtIso, isoDate, peso, qtyText } from '../format';
 import { Photo, T } from '../ui';
 
 export const ItemRow = React.memo(function ItemRow({ item, onPress }: { item: Item; onPress(): void }) {
   const { colors } = useApp();
   const low = item.stock <= item.low_at;
+  const soon = item.expiry && item.stock > 0 && item.expiry <= isoDate(Date.now() + 30 * 86400000);
+  const expired = item.expiry && item.expiry < isoDate(Date.now());
   return (
     <Pressable accessibilityRole="button" onPress={onPress}
       style={({ pressed }) => ({ flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: colors.card, borderRadius: 14, padding: 10, opacity: pressed ? 0.7 : 1 })}>
@@ -18,6 +20,9 @@ export const ItemRow = React.memo(function ItemRow({ item, onPress }: { item: It
         <T color={low ? colors.warn : colors.muted} bold={low}>
           {low ? 'Low: ' : ''}{qtyText(item.stock)} {item.unit === 'kg' ? 'kg' : 'pcs'} left
         </T>
+        {item.expiry && item.stock > 0 ? (
+          <T size={16} color={soon ? colors.warn : colors.muted} bold={!!soon}>{expired ? 'Expired ' : 'Expires '}{fmtIso(item.expiry)}</T>
+        ) : null}
       </View>
     </Pressable>
   );

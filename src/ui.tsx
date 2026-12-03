@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useState } from 'react';
 import { Image, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, TextInput, TextInputProps, TextProps, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from './app-context';
+import type { Period } from './format';
 import { photoUri } from './photos';
 
 export function T({ size = 18, bold, color, style, ...rest }: TextProps & { size?: number; bold?: boolean; color?: string }) {
@@ -83,7 +84,7 @@ export function Page({ title, onClose, children, footer }: {
 }
 
 type Ask = (title: string, message: string, ok?: string) => Promise<boolean>;
-const DialogCtx = createContext<{ confirm: Ask; notify(title: string, message: string): void } | null>(null);
+const DialogCtx = createContext<{ confirm: Ask; notify(title: string, message: string): Promise<void> } | null>(null);
 export const useDialog = () => useContext(DialogCtx)!;
 
 interface Open { title: string; message: string; ok?: string; done(answer: boolean): void }
@@ -107,7 +108,8 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState<Open | null>(null);
   const confirm = useCallback<Ask>((title, message, ok = 'Yes') =>
     new Promise((done) => setOpen({ title, message, ok, done })), []);
-  const notify = useCallback((title: string, message: string) => setOpen({ title, message, done: () => {} }), []);
+  const notify = useCallback((title: string, message: string) =>
+    new Promise<void>((res) => setOpen({ title, message, done: () => res() })), []);
   return (
     <DialogCtx.Provider value={{ confirm, notify }}>
       {children}
@@ -115,3 +117,27 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
     </DialogCtx.Provider>
   );
 }
+
+export function Seg<K extends string>({ options, value, onChange }: {
+  options: { key: K; label: string }[]; value: K; onChange(v: K): void;
+}) {
+  return (
+    <Row>
+      {options.map((o) => <Btn key={o.key} flex kind={value === o.key ? 'picked' : 'plain'} label={o.label} onPress={() => onChange(o.key)} />)}
+    </Row>
+  );
+}
+
+export function Card({ children, tone, onPress }: { children: React.ReactNode; tone?: 'warn' | 'good' | 'quiet'; onPress?(): void }) {
+  const { colors } = useApp();
+  const style = {
+    backgroundColor: tone === 'quiet' ? undefined : colors.card, borderRadius: 14, padding: 14, gap: 4,
+    borderWidth: tone === 'quiet' ? 2 : tone === 'warn' ? 3 : 0,
+    borderColor: tone === 'warn' ? colors.warn : colors.border,
+  };
+  return onPress
+    ? <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [style, { opacity: pressed ? 0.7 : 1 }]}>{children}</Pressable>
+    : <View style={style}>{children}</View>;
+}
+
+export const PERIOD_OPTIONS: { key: Period; label: string }[] = [{ key: 'day', label: 'Day' }, { key: 'month', label: 'Month' }, { key: 'year', label: 'Year' }];

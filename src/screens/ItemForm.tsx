@@ -1,9 +1,10 @@
 import { useSQLiteContext } from 'expo-sqlite';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useApp } from '../app-context';
-import { Db, Item, removeItem, saveItem, Unit } from '../db';
-import { moneyInput, parseMoney, parseQty, qtyText } from '../format';
+import { Db, Item, priceHistory, removeItem, saveItem, Unit } from '../db';
+import { addMonthsIso, fmtDate, moneyInput, peso, parseMoney, parseQty, qtyText, validIsoDate } from '../format';
+import { usePin } from '../pin-ui';
 import { deletePhotos, pickPhoto } from '../photos';
 import { Btn, Field, Page, Photo, Row, T, useDialog } from '../ui';
 import { Scanner } from './Scanner';
@@ -14,6 +15,7 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
   const db = useSQLiteContext() as unknown as Db;
   const { colors } = useApp();
   const { confirm, notify } = useDialog();
+  const { requirePin } = usePin();
   const initial = {
     name: item?.name ?? '',
     barcode: item?.barcode ?? barcode ?? '',
@@ -25,20 +27,25 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
     packSize: item?.pack_size ? String(item.pack_size) : '',
     packPrice: item?.pack_price ? moneyInput(item.pack_price) : '',
     packBarcode: item?.pack_barcode ?? '',
+    expiry: item?.expiry ?? '',
   };
   const [f, setF] = useState(initial);
   const [photo, setPhoto] = useState({ photo: item?.photo ?? null, thumb: item?.thumb ?? null });
   const [hasPack, setHasPack] = useState(!!item?.pack_size);
+  const [fav, setFav] = useState(!!item?.fav);
   const [scanFor, setScanFor] = useState<'barcode' | 'packBarcode' | null>(null);
   const made = useRef<string[]>([]); // photo files created while this form is open
   const busy = useRef(false);
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof priceHistory>>>([]);
+  useEffect(() => { if (item) priceHistory(db, item.id).then(setHistory).catch(() => {}); }, [db, item]);
   const set = (key: keyof typeof initial) => (value: string) => setF((old) => ({ ...old, [key]: value }));
 
   const takePhoto = async (source: 'camera' | 'gallery') => {
     try {
       const p = await pickPhoto(source);
       if (!p) return;
-      made.current.push(p.photo, p.thumb);
+      made.current.push(p.photo);
+      if (p.thumb) made.current.push(p.thumb);
       setPhoto(p);
     } catch (e) {
       notify('Photo not added', (e as Error).message);
@@ -46,7 +53,7 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
   };
 
   const close = async () => {
-    const dirty = JSON.stringify(f) !== JSON.stringify(initial) || photo.photo !== (item?.photo ?? null);
+    const dirty = JSON.stringify(f) !== JSON.stringify(initial) || photo.photo !== (item?.photo ?? null) || fav !== !!item?.fav;
     if (dirty && !(await confirm('Leave without saving?', 'Your changes will be lost.', 'Leave'))) return;
     deletePhotos(...made.current);
     onClose();
@@ -70,6 +77,13 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
       if (pack && (!Number.isInteger(packSize) || packSize! < 2)) throw new Error('Pieces in one pack must be 2 or more.');
       const packPrice = pack ? need(parseMoney(f.packPrice), 'pack price') : null;
       if (pack && !packPrice) throw new Error('The pack price must be more than zero.');
+      if (f.expiry.trim() && !validIsoDate(f.expiry.trim())) throw new Error('The expiry date must look like 2026-12-31 (year-month-day).');
+      const newCost = f.cost ? need(parseMoney(f.cost), 'cost price') : 0;
+      if (item && (item.price !== price || item.cost !== newCost)) {
+        const ok = await confirm('Price changed',
+          `Selling price: ${peso(item.price)} to ${peso(price)}.${item.cost !== newCost ? `\nCost: ${peso(item.cost)} to ${peso(newCost)}.` : ''}\nNew sales use the new price. Past sales keep the old price.`, 'Yes, change it');
+        if (!ok) { busy.current = false; return; }
+      }
       const sign = f.stock.trim().startsWith('-') ? -1 : 1;
       await saveItem(db, {
         name: f.name, barcode: f.barcode || null, unit: f.unit, price,
@@ -77,6 +91,7 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
         stock: sign * need(parseQty(f.stock.trim().replace(/^-/, '') || '0'), 'stock'),
         low_at: need(parseQty(f.lowAt || '0'), 'low stock level'),
         pack_size: packSize, pack_price: packPrice, pack_barcode: pack ? f.packBarcode || null : null,
+        expiry: f.expiry.trim() || null, fav: fav ? 1 : 0,
         ...photo,
       }, item?.id);
       // Remove photo files that are no longer used.
@@ -90,6 +105,7 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
   };
 
   const remove = async () => {
+    if (!(await requirePin())) return;
     if (!(await confirm('Delete this item?', `"${item!.name}" will be removed from your list. Past sales are kept.`, 'Delete'))) return;
     await removeItem(db, item!.id);
     deletePhotos(...made.current, item!.photo, item!.thumb);
@@ -133,7 +149,21 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
           ) : null}
         </>
       ) : null}
+      <Field label="Expiry date (optional)" value={f.expiry} onChangeText={set('expiry')} placeholder="2026-12-31" keyboardType="numbers-and-punctuation" />
+      <Row>
+        {[['+3 months', 3], ['+6 months', 6], ['+1 year', 12]].map(([label, m]) => (
+          <Btn key={label as string} flex label={label as string} onPress={() => set('expiry')(addMonthsIso(Date.now(), m as number))} />
+        ))}
+      </Row>
+      {f.expiry ? <Btn label="No expiry date" onPress={() => set('expiry')('')} /> : null}
+      <Btn kind={fav ? 'picked' : 'plain'} label={fav ? 'Quick button on Sell screen: Yes' : 'Quick button on Sell screen: No'} onPress={() => setFav(!fav)} />
       {item ? <Btn kind="danger" label="Delete item" onPress={remove} /> : null}
+      {history.length ? (
+        <View style={{ gap: 4 }}>
+          <T bold>Price changes</T>
+          {history.map((h, i) => <T key={i} color={colors.muted}>{fmtDate(h.changed_at)}: {peso(h.old_price)} to {peso(h.new_price)}</T>)}
+        </View>
+      ) : null}
       <T color={colors.muted}>Tap Save item to keep your changes.</T>
       {scanFor ? <Scanner onClose={() => setScanFor(null)} onCode={(code) => { set(scanFor)(code); setScanFor(null); }} /> : null}
     </Page>

@@ -1,10 +1,19 @@
-# Tindahan (stage 1)
+# Tindahan 1.2 (adds price-change log and one-time price at the till)
 
-Items with photos and barcodes, selling with change, daily sales with cancel, dark/light mode,
-text and button size. **Utang, load/GCash, full reports and backup are not in this stage.**
+Items with photos and barcodes, selling with change, utang (partial payments, oldest first),
+e-load and GCash records with reference number or receipt photo, reports by day/month/year
+(view or export), expenses, low stock and expiry alerts, quick items, PIN lock,
+backup and restore, dark/light mode, text and button size.
 
-> No backup yet: uninstalling the app or clearing its data erases all records.
-> Use this stage for testing, or be ready to lose what you type in.
+## UPDATING from the first version (do this first)
+1. In your GitHub repository, upload everything from this zip over the old files
+   (Add file > Upload files, drag the folder contents, commit). Do NOT delete anything
+   and do NOT change the secrets. The same signing key is used.
+2. Open the Actions tab and wait for the green check (about 10 to 15 minutes).
+3. Download the new APK and install it OVER the old app. Do not uninstall first:
+   your items, photos and sales stay.
+4. Open Settings > Back up now and keep the file somewhere safe (Google Drive, or send it to yourself).
+   Do this every week. The app reminds you after 7 days.
 
 Needs a phone with Android 7 or newer.
 
