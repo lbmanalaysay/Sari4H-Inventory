@@ -8,6 +8,8 @@ export interface Person {
   limit_amount: number | null;
   created_at: number;
   archived: number;
+  photo?: string | null;
+  thumb?: string | null;
 }
 export interface PersonSummary extends Person {
   balance: number;
@@ -31,6 +33,7 @@ export interface Payment {
   created_at: number;
   amount: number;
   note: string | null;
+  photo?: string | null;
 }
 
 const SUMMARY = `
@@ -94,7 +97,7 @@ export async function voidEntry(db: Db, entryId: number, now = Date.now()) {
 }
 
 /** Payments are applied to the oldest unpaid items first. */
-export async function recordPayment(db: Db, personId: number, amount: number, note: string | null, now = Date.now()) {
+export async function recordPayment(db: Db, personId: number, amount: number, note: string | null, now = Date.now(), photo: string | null = null) {
   if (!(amount > 0)) throw new Error('The payment must be more than zero.');
   let paymentId = 0;
   await db.withExclusiveTransactionAsync(async (tx) => {
@@ -102,8 +105,8 @@ export async function recordPayment(db: Db, personId: number, amount: number, no
       'SELECT COALESCE(SUM(amount - paid), 0) AS balance FROM debt_entries WHERE person_id = ? AND voided_at IS NULL',
       [personId]) as { balance: number };
     if (amount > row.balance) throw new Error(`The payment is more than the balance of ${peso(row.balance)}.`);
-    const r = await tx.runAsync('INSERT INTO payments (person_id,created_at,amount,note) VALUES (?,?,?,?)',
-      [personId, now, amount, note?.trim() || null]);
+    const r = await tx.runAsync('INSERT INTO payments (person_id,created_at,amount,note,photo) VALUES (?,?,?,?,?)',
+      [personId, now, amount, note?.trim() || null, photo]);
     paymentId = r.lastInsertRowId;
     const open = await tx.getAllAsync(
       `SELECT id, amount, paid FROM debt_entries WHERE person_id = ? AND voided_at IS NULL AND paid < amount
@@ -164,3 +167,15 @@ export function statementText(p: Person, entries: DebtEntry[], payments: Payment
   const balance = entries.reduce((s, e) => s + e.amount - e.paid, 0);
   return [`Utang of ${p.name}`, `As of ${fmtDate(now)}`, '', ...rows.map((r) => r.text), '', `Balance: ${peso(balance)}`].join('\n');
 }
+
+export interface PersonPhoto { id: number; person_id: number; label: string; photo: string; thumb: string | null; created_at: number }
+export const setPersonPhoto = (db: Db, id: number, photo: string | null, thumb: string | null) =>
+  db.runAsync('UPDATE persons SET photo = ?, thumb = ? WHERE id = ?', [photo, thumb, id]);
+export const listPersonPhotos = (db: Db, personId: number) =>
+  db.getAllAsync<PersonPhoto>('SELECT * FROM person_photos WHERE person_id = ? ORDER BY created_at, id', [personId]);
+export async function addPersonPhoto(db: Db, personId: number, label: string, photo: string, thumb: string | null, now = Date.now()) {
+  const r = await db.runAsync('INSERT INTO person_photos (person_id,label,photo,thumb,created_at) VALUES (?,?,?,?,?)',
+    [personId, label.trim() || 'Photo', photo, thumb, now]);
+  return r.lastInsertRowId;
+}
+export const removePersonPhoto = (db: Db, id: number) => db.runAsync('DELETE FROM person_photos WHERE id = ?', [id]);

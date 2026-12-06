@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, View } from 'react-native';
 import { useApp } from '../app-context';
-import { Item } from '../db';
+import { Item, unitWord } from '../db';
 import { fmtIso, isoDate, peso, qtyText } from '../format';
 import { Photo, T } from '../ui';
 
@@ -16,9 +16,9 @@ export const ItemRow = React.memo(function ItemRow({ item, onPress }: { item: It
       <Photo name={item.thumb} size={72} />
       <View style={{ flex: 1 }}>
         <T bold size={20}>{item.name}</T>
-        <T size={22}>{peso(item.price)}{item.unit === 'kg' ? ' / kg' : ''}</T>
+        <T size={22}>{peso(item.price)}{item.unit === 'pc' ? '' : ` / ${item.unit}`}</T>
         <T color={low ? colors.warn : colors.muted} bold={low}>
-          {low ? 'Low: ' : ''}{qtyText(item.stock)} {item.unit === 'kg' ? 'kg' : 'pcs'} left
+          {low ? 'Low: ' : ''}{qtyText(item.stock)} {unitWord(item.unit, false, true)} left
         </T>
         {item.expiry && item.stock > 0 ? (
           <T size={16} color={soon ? colors.warn : colors.muted} bold={!!soon}>{expired ? 'Expired ' : 'Expires '}{fmtIso(item.expiry)}</T>

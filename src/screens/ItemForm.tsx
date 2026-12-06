@@ -5,19 +5,20 @@ import { useApp } from '../app-context';
 import { Db, Item, priceHistory, removeItem, saveItem, Unit } from '../db';
 import { addMonthsIso, fmtDate, moneyInput, peso, parseMoney, parseQty, qtyText, validIsoDate } from '../format';
 import { usePin } from '../pin-ui';
-import { deletePhotos, pickPhoto } from '../photos';
+import { deletePhotos } from '../photos';
+import { usePhotoTaker } from './PhotoTaker';
 import { Btn, Field, Page, Photo, Row, T, useDialog } from '../ui';
 import { Scanner } from './Scanner';
 
-export function ItemForm({ item, barcode, onClose, onSaved }: {
-  item?: Item; barcode?: string; onClose(): void; onSaved(barcode: string | null): void;
+export function ItemForm({ item, barcode, name, onClose, onSaved }: {
+  item?: Item; barcode?: string; name?: string; onClose(): void; onSaved(barcode: string | null, id: number): void;
 }) {
   const db = useSQLiteContext() as unknown as Db;
   const { colors } = useApp();
   const { confirm, notify } = useDialog();
   const { requirePin } = usePin();
   const initial = {
-    name: item?.name ?? '',
+    name: item?.name ?? name ?? '',
     barcode: item?.barcode ?? barcode ?? '',
     unit: (item?.unit ?? 'pc') as Unit,
     price: item ? moneyInput(item.price) : '',
@@ -28,12 +29,15 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
     packPrice: item?.pack_price ? moneyInput(item.pack_price) : '',
     packBarcode: item?.pack_barcode ?? '',
     expiry: item?.expiry ?? '',
+    bulkQty: item?.bulk_qty ? qtyText(item.bulk_qty) : '',
+    bulkPrice: item?.bulk_price ? moneyInput(item.bulk_price) : '',
   };
   const [f, setF] = useState(initial);
   const [photo, setPhoto] = useState({ photo: item?.photo ?? null, thumb: item?.thumb ?? null });
   const [hasPack, setHasPack] = useState(!!item?.pack_size);
   const [fav, setFav] = useState(!!item?.fav);
   const [scanFor, setScanFor] = useState<'barcode' | 'packBarcode' | null>(null);
+  const photoTaker = usePhotoTaker();
   const made = useRef<string[]>([]); // photo files created while this form is open
   const busy = useRef(false);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof priceHistory>>>([]);
@@ -42,7 +46,7 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
 
   const takePhoto = async (source: 'camera' | 'gallery') => {
     try {
-      const p = await pickPhoto(source);
+      const p = await photoTaker.take(source);
       if (!p) return;
       made.current.push(p.photo);
       if (p.thumb) made.current.push(p.thumb);
@@ -84,20 +88,22 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
           `Selling price: ${peso(item.price)} to ${peso(price)}.${item.cost !== newCost ? `\nCost: ${peso(item.cost)} to ${peso(newCost)}.` : ''}\nNew sales use the new price. Past sales keep the old price.`, 'Yes, change it');
         if (!ok) { busy.current = false; return; }
       }
+      const bulkQty = f.bulkQty.trim() ? need(parseQty(f.bulkQty.trim()), 'bulk quantity') : null;
+      const bulkPrice = f.bulkPrice.trim() ? need(parseMoney(f.bulkPrice), 'bulk price') : null;
       const sign = f.stock.trim().startsWith('-') ? -1 : 1;
-      await saveItem(db, {
+      const savedId = await saveItem(db, {
         name: f.name, barcode: f.barcode || null, unit: f.unit, price,
         cost: f.cost ? need(parseMoney(f.cost), 'cost price') : 0,
         stock: sign * need(parseQty(f.stock.trim().replace(/^-/, '') || '0'), 'stock'),
         low_at: need(parseQty(f.lowAt || '0'), 'low stock level'),
         pack_size: packSize, pack_price: packPrice, pack_barcode: pack ? f.packBarcode || null : null,
-        expiry: f.expiry.trim() || null, fav: fav ? 1 : 0,
+        expiry: f.expiry.trim() || null, fav: fav ? 1 : 0, bulk_qty: bulkQty, bulk_price: bulkPrice,
         ...photo,
       }, item?.id);
       // Remove photo files that are no longer used.
       deletePhotos(...[...made.current, item?.photo ?? null, item?.thumb ?? null]
         .filter((n) => n !== photo.photo && n !== photo.thumb));
-      onSaved(f.barcode || null);
+      onSaved(f.barcode || null, savedId);
     } catch (e) {
       busy.current = false;
       notify('Not saved', (e as Error).message);
@@ -128,10 +134,11 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
       <Row>
         <Btn flex kind={f.unit === 'pc' ? 'picked' : 'plain'} label="Piece / tingi" onPress={() => set('unit')('pc')} />
         <Btn flex kind={f.unit === 'kg' ? 'picked' : 'plain'} label="Weight (kg)" onPress={() => set('unit')('kg')} />
+        <Btn flex kind={f.unit === 'L' ? 'picked' : 'plain'} label="Liquid (L)" onPress={() => set('unit')('L')} />
       </Row>
-      <Field label={f.unit === 'kg' ? 'Selling price per kg' : 'Selling price per piece'} value={f.price} onChangeText={set('price')} keyboardType="decimal-pad" />
-      <Field label={f.unit === 'kg' ? 'Cost price per kg (optional)' : 'Cost price per piece (optional)'} value={f.cost} onChangeText={set('cost')} keyboardType="decimal-pad" />
-      <Field label={f.unit === 'kg' ? 'Stock (kg)' : 'Stock (pieces)'} value={f.stock} onChangeText={set('stock')} keyboardType="decimal-pad" />
+      <Field label={f.unit === 'kg' ? 'Selling price per kg' : f.unit === 'L' ? 'Selling price per liter' : 'Selling price per piece'} value={f.price} onChangeText={set('price')} keyboardType="decimal-pad" />
+      <Field label={f.unit === 'kg' ? 'Cost price per kg (optional)' : f.unit === 'L' ? 'Cost price per liter (optional)' : 'Cost price per piece (optional)'} value={f.cost} onChangeText={set('cost')} keyboardType="decimal-pad" />
+      <Field label={f.unit === 'kg' ? 'Stock (kg)' : f.unit === 'L' ? 'Stock (liters, 0.5 = half a liter)' : 'Stock (pieces)'} value={f.stock} onChangeText={set('stock')} keyboardType="decimal-pad" />
       <Row>{[-1, 1, 10].map((n) => <Btn key={n} flex label={n > 0 ? `+${n}` : '−1'} onPress={() => addStock(n)} />)}</Row>
       {hasPack && f.unit === 'pc' && Number(f.packSize) > 1
         ? <Btn label={`Add 1 pack (+${Number(f.packSize)} pieces)`} onPress={() => addStock(Number(f.packSize))} /> : null}
@@ -149,6 +156,10 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
           ) : null}
         </>
       ) : null}
+      <T bold>Bulk price (optional)</T>
+      <Field label={f.unit === 'pc' ? 'Bulk price starts at (pieces)' : `Bulk price starts at (${f.unit === 'kg' ? 'kg' : 'liters'})`} value={f.bulkQty} onChangeText={set('bulkQty')} keyboardType="decimal-pad" placeholder="Example: 12" />
+      <Field label={f.unit === 'pc' ? 'Price of each piece at bulk' : `Price per ${f.unit === 'kg' ? 'kg' : 'liter'} at bulk`} value={f.bulkPrice} onChangeText={set('bulkPrice')} keyboardType="decimal-pad" />
+      {f.bulkQty || f.bulkPrice ? <Btn label="No bulk price" onPress={() => setF((o) => ({ ...o, bulkQty: '', bulkPrice: '' }))} /> : null}
       <Field label="Expiry date (optional)" value={f.expiry} onChangeText={set('expiry')} placeholder="2026-12-31" keyboardType="numbers-and-punctuation" />
       <Row>
         {[['+3 months', 3], ['+6 months', 6], ['+1 year', 12]].map(([label, m]) => (
@@ -165,6 +176,7 @@ export function ItemForm({ item, barcode, onClose, onSaved }: {
         </View>
       ) : null}
       <T color={colors.muted}>Tap Save item to keep your changes.</T>
+      {photoTaker.element}
       {scanFor ? <Scanner onClose={() => setScanFor(null)} onCode={(code) => { set(scanFor)(code); setScanFor(null); }} /> : null}
     </Page>
   );

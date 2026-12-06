@@ -83,7 +83,7 @@ jest.mock('expo-image-manipulator', () => {
   return {
     SaveFormat: { JPEG: 'jpeg' },
     ImageManipulator: {
-      manipulate: () => ({ resize() { return this; }, async renderAsync() { return { async saveAsync() { const f = new File('file:///cache', `m${Math.random()}.jpg`); f.write('JPEGDATA'); return { uri: f.uri }; } }; } }),
+      manipulate: () => { const calls: any[] = []; const api: any = { calls, resize(o: any) { calls.push(['resize', o]); return api; }, crop(o: any) { calls.push(['crop', o]); (globalThis as any).__lastCrop = o; return api; }, async renderAsync() { return { width: 1200, height: 900, async saveAsync() { const f = new File('file:///cache', `m${Math.random()}.jpg`); f.write('JPEGDATA'); return { uri: f.uri, width: 1200, height: 900 }; } }; } }; return api; },
     },
   };
 });

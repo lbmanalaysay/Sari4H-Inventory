@@ -3,7 +3,7 @@ import { Db, SCHEMA_VERSION } from './db';
 
 // Parents come before the tables that point to them.
 export const TABLES = ['settings', 'items', 'persons', 'sales', 'sale_lines', 'debt_entries', 'payments',
-  'payment_allocations', 'wallets', 'load_tx', 'expenses', 'price_history'] as const;
+  'payment_allocations', 'wallets', 'load_tx', 'expenses', 'price_history', 'person_photos', 'pending'] as const;
 const FORMAT = 'tindahan-backup';
 
 export interface BackupData {
@@ -24,6 +24,9 @@ export function photoNames(data: BackupData) {
   const names = new Set<string>();
   for (const i of data.tables.items ?? []) for (const k of ['photo', 'thumb']) if (typeof i[k] === 'string') names.add(i[k] as string);
   for (const t of data.tables.load_tx ?? []) if (typeof t.receipt === 'string') names.add(t.receipt);
+  for (const [table, cols] of [['persons', ['photo', 'thumb']], ['person_photos', ['photo', 'thumb']], ['payments', ['photo']]] as const) {
+    for (const r of data.tables[table] ?? []) for (const k of cols) if (typeof r[k] === 'string') names.add(r[k] as string);
+  }
   return [...names].filter((n) => /^[\w.-]+$/.test(n));
 }
 

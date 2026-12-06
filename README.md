@@ -1,4 +1,4 @@
-# Tindahan 1.2 (adds price-change log and one-time price at the till)
+# Tindahan 1.3 (pending orders, photos of people, graph, load margins, liters, bulk price, new photo crop screen)
 
 Items with photos and barcodes, selling with change, utang (partial payments, oldest first),
 e-load and GCash records with reference number or receipt photo, reports by day/month/year

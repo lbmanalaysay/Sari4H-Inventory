@@ -3,9 +3,11 @@ import { Pressable, ScrollView, Share, View } from 'react-native';
 import { useApp, useDb } from '../app-context';
 import { daysSince, fmtDate, groupLabel, moneyInput, parseMoney, peso, Period } from '../format';
 import { usePin } from '../pin-ui';
-import { Btn, Card, Field, Page, PERIOD_OPTIONS, Row, Seg, T, useDialog } from '../ui';
+import { deletePhotos, pickPhoto } from '../photos';
+import { usePhotoTaker } from './PhotoTaker';
+import { Btn, Card, Field, Page, PERIOD_OPTIONS, Photo, Row, Seg, T, useDialog } from '../ui';
 import {
-  addManualDebt, cancelPayment, DebtEntry, getPerson, isOverdue, limitState, listPersons, Payment, personHistory,
+  addManualDebt, addPersonPhoto, cancelPayment, listPersonPhotos, PersonPhoto, removePersonPhoto, setPersonPhoto, DebtEntry, getPerson, isOverdue, limitState, listPersons, Payment, personHistory,
   PersonSummary, recordPayment, removePerson, savePerson, statementText, totalOwed, voidEntry,
 } from '../utang';
 
@@ -79,11 +81,27 @@ function PersonForm({ person, onClose, onSaved }: { person?: PersonSummary; onCl
   const [name, setName] = useState(person?.name ?? '');
   const [phone, setPhone] = useState(person?.phone ?? '');
   const [limit, setLimit] = useState(person?.limit_amount ? moneyInput(person.limit_amount) : '');
+  const [pic, setPic] = useState({ photo: person?.photo ?? null, thumb: person?.thumb ?? null });
+  const made = React.useRef<string[]>([]);
+  const taker = usePhotoTaker();
+  const takePic = async (source: 'camera' | 'gallery') => {
+    try {
+      const p = await taker.take(source, { size: 600 });
+      if (!p) return;
+      made.current.push(p.photo); if (p.thumb) made.current.push(p.thumb);
+      setPic(p);
+    } catch (e) { notify('Photo not added', (e as Error).message); }
+  };
+  const close = () => { deletePhotos(...made.current); onClose(); };
   const save = async () => {
     try {
       const lim = limit.trim() ? parseMoney(limit) : null;
       if (limit.trim() && lim === null) throw new Error('Please check the utang limit.');
-      await savePerson(db, { name, phone, limit_amount: lim }, person?.id);
+      const id = await savePerson(db, { name, phone, limit_amount: lim }, person?.id);
+      if (pic.photo !== (person?.photo ?? null)) {
+        await setPersonPhoto(db, id, pic.photo, pic.thumb);
+        deletePhotos(...made.current.filter((n) => n !== pic.photo && n !== pic.thumb), person?.photo ?? null, person?.thumb ?? null);
+      }
       onSaved();
     } catch (e) { notify('Not saved', (e as Error).message); }
   };
@@ -92,12 +110,19 @@ function PersonForm({ person, onClose, onSaved }: { person?: PersonSummary; onCl
     try { await removePerson(db, person!.id); onSaved(); } catch (e) { notify('Not removed', (e as Error).message); }
   };
   return (
-    <Page title={person ? 'Edit person' : 'Add person'} onClose={onClose}
+    <Page title={person ? 'Edit person' : 'Add person'} onClose={close}
       footer={<Btn kind="go" height={64} label="Save" onPress={save} />}>
+      <View style={{ alignItems: 'center' }}><Photo name={pic.photo} size={140} /></View>
+      <Row>
+        <Btn flex label="Take photo" onPress={() => takePic('camera')} />
+        <Btn flex label="From gallery" onPress={() => takePic('gallery')} />
+      </Row>
+      {pic.photo ? <Btn label="Remove photo" onPress={() => setPic({ photo: null, thumb: null })} /> : null}
       <Field label="Name" value={name} onChangeText={setName} selectTextOnFocus={false} />
       <Field label="Phone (optional)" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
       <Field label="Utang limit in pesos (optional)" value={limit} onChangeText={setLimit} keyboardType="decimal-pad" />
       {person ? <Btn kind="danger" label="Remove person" onPress={remove} /> : null}
+      {taker.element}
     </Page>
   );
 }
@@ -112,7 +137,8 @@ function PersonPage({ id, onClose, onAddItems }: { id: number; onClose(): void; 
   const [person, setPerson] = useState<PersonSummary | null>(null);
   const [rows, setRows] = useState<Row_[]>([]);
   const [group, setGroup] = useState<Period>('day');
-  const [sub, setSub] = useState<'pay' | 'manual' | 'edit' | null>(null);
+  const [sub, setSub] = useState<'pay' | 'manual' | 'edit' | 'photos' | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const reload = () => setVersion((v) => v + 1);
 
@@ -177,7 +203,9 @@ function PersonPage({ id, onClose, onAddItems }: { id: number; onClose(): void; 
         <T size={44} bold color={person.balance ? colors.danger : colors.go}>{peso(person.balance)}</T>
         {person.limit_amount ? <T color={lim === 'over' || lim === 'near' ? colors.warn : colors.muted} bold={lim !== 'ok'}>Limit {peso(person.limit_amount)}{lim === 'over' ? ' (over the limit)' : lim === 'near' ? ' (almost at the limit)' : ''}</T> : null}
         {person.phone ? <T color={colors.muted}>{person.phone}</T> : null}
+        {person.photo ? <View style={{ marginTop: 8, alignItems: 'flex-start' }}><Pressable accessibilityRole="button" accessibilityLabel="View photo" onPress={() => setViewing(person.photo!)}><Photo name={person.thumb ?? person.photo} size={90} /></Pressable></View> : null}
       </View>
+      <Btn label="Photos of this person and family" onPress={() => setSub('photos')} />
       <Seg options={PERIOD_OPTIONS} value={group} onChange={(k) => setGroup(k)} />
       {!groups.length ? <T color={colors.muted}>Nothing recorded yet.</T> : null}
       {groups.map((g) => {
@@ -189,7 +217,7 @@ function PersonPage({ id, onClose, onAddItems }: { id: number; onClose(): void; 
             {g.rows.map((r) => r.type === 'payment' ? (
               <Pressable key={'p' + r.id} accessibilityRole="button" onPress={() => cancelRow(r)}
                 style={{ flexDirection: 'row', justifyContent: 'space-between', backgroundColor: colors.go + '30', borderRadius: 12, padding: 14 }}>
-                <T color={colors.go} bold>Payment{r.p.note ? ` (${r.p.note})` : ''}{group === 'day' ? '' : `, ${fmtDate(r.t)}`}</T>
+                <T color={colors.go} bold>Payment{r.p.note ? ` (${r.p.note})` : ''}{r.p.photo ? ' (photo)' : ''}{group === 'day' ? '' : `, ${fmtDate(r.t)}`}</T>
                 <T color={colors.go} bold>-{peso(r.p.amount)}</T>
               </Pressable>
             ) : (
@@ -209,7 +237,12 @@ function PersonPage({ id, onClose, onAddItems }: { id: number; onClose(): void; 
           </View>
         );
       })}
+      {rows.filter((r): r is Extract<Row_, { type: 'payment' }> => r.type === 'payment' && !!r.p.photo).slice(0, 5).map((r) => (
+        <Btn key={'v' + r.id} label={`View photo of the ${peso(r.p.amount)} payment`} onPress={() => setViewing(r.p.photo!)} />
+      ))}
       <T size={15} color={colors.muted}>Tap an item or a payment to cancel it.</T>
+      {sub === 'photos' ? <PhotosPage person={person} onClose={() => { setSub(null); reload(); }} /> : null}
+      {viewing ? <Page title="Photo" onClose={() => setViewing(null)}><View style={{ alignItems: 'center' }}><Photo name={viewing} size={340} /></View></Page> : null}
       {sub === 'pay' ? <PayPage person={person} onClose={() => setSub(null)} onDone={() => { setSub(null); reload(); }} /> : null}
       {sub === 'manual' ? <ManualPage person={person} onClose={() => setSub(null)} onDone={() => { setSub(null); reload(); }} /> : null}
       {sub === 'edit' ? <PersonForm person={person} onClose={() => setSub(null)} onSaved={() => { setSub(null); reload(); if (person.balance === 0) onClose(); }} /> : null}
@@ -223,18 +256,33 @@ function PayPage({ person, onClose, onDone }: { person: PersonSummary; onClose()
   const { notify } = useDialog();
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [proof, setProof] = useState<string | null>(null);
+  const addProof = async (source: 'camera' | 'gallery') => {
+    try {
+      const p = await pickPhoto(source, { square: false, size: 1080, thumb: false });
+      if (!p) return;
+      if (proof) deletePhotos(proof);
+      setProof(p.photo);
+    } catch (e) { notify('Photo not added', (e as Error).message); }
+  };
   const a = parseMoney(amount);
   const ok = !!a && a > 0 && a <= person.balance;
   const save = async () => {
-    try { await recordPayment(db, person.id, a!, note); onDone(); } catch (e) { notify('Payment not saved', (e as Error).message); }
+    try { await recordPayment(db, person.id, a!, note, Date.now(), proof); onDone(); } catch (e) { notify('Payment not saved', (e as Error).message); }
   };
   return (
-    <Page title="Record payment" onClose={onClose} footer={<Btn kind="go" height={64} label="Save payment" disabled={!ok} onPress={save} />}>
+    <Page title="Record payment" onClose={() => { deletePhotos(proof); onClose(); }} footer={<Btn kind="go" height={64} label="Save payment" disabled={!ok} onPress={save} />}>
       <T>Balance of {person.name}</T>
       <T size={36} bold color={colors.danger}>{peso(person.balance)}</T>
       <Btn kind="accent" label={`Pay everything (${peso(person.balance)})`} onPress={() => setAmount(moneyInput(person.balance))} />
       <Field label="Amount paid" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
       <Field label="Note (optional)" value={note} onChangeText={setNote} selectTextOnFocus={false} />
+      <T bold>Proof of payment (optional)</T>
+      <Row>
+        <Btn flex label={proof ? 'Change photo' : 'Add photo'} onPress={() => addProof('gallery')} />
+        <Btn flex label="Take photo" onPress={() => addProof('camera')} />
+      </Row>
+      {proof ? <View style={{ alignItems: 'center' }}><Photo name={proof} size={120} /></View> : null}
       {a && a > person.balance ? <T color={colors.warn} bold>That is more than the balance.</T> : null}
       {ok ? <T size={20}>Balance after: <T size={24} bold>{peso(person.balance - a!)}</T></T> : null}
       <T color={colors.muted}>The oldest items are marked paid first.</T>
@@ -256,6 +304,52 @@ function ManualPage({ person, onClose, onDone }: { person: PersonSummary; onClos
       <T>For something that is not in your items list, or an old utang.</T>
       <Field label="What is it for?" value={what} onChangeText={setWhat} selectTextOnFocus={false} />
       <Field label="Amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+    </Page>
+  );
+}
+
+/** Extra photos for a person, for example family members or representatives who can collect or pay. */
+function PhotosPage({ person, onClose }: { person: PersonSummary; onClose(): void }) {
+  const db = useDb();
+  const { colors } = useApp();
+  const { notify, confirm } = useDialog();
+  const [list, setList] = useState<PersonPhoto[]>([]);
+  const [label, setLabel] = useState('');
+  const taker = usePhotoTaker();
+  const reload = useCallback(() => { listPersonPhotos(db, person.id).then(setList); }, [db, person.id]);
+  useEffect(reload, [reload]);
+  const add = async (source: 'camera' | 'gallery') => {
+    try {
+      const p = await taker.take(source, { size: 700 });
+      if (!p) return;
+      await addPersonPhoto(db, person.id, label, p.photo, p.thumb);
+      setLabel('');
+      reload();
+    } catch (e) { notify('Photo not added', (e as Error).message); }
+  };
+  const remove = async (p: PersonPhoto) => {
+    if (!(await confirm('Remove this photo?', `"${p.label}" will be deleted.`, 'Remove'))) return;
+    await removePersonPhoto(db, p.id);
+    deletePhotos(p.photo, p.thumb);
+    reload();
+  };
+  return (
+    <Page title={`Photos of ${person.name}`} onClose={onClose}>
+      <T color={colors.muted}>Add the person and the family or representatives who may collect or pay.</T>
+      <Field label="Who is this? (example: Anak, Asawa)" value={label} onChangeText={setLabel} selectTextOnFocus={false} />
+      <Row>
+        <Btn flex kind="accent" label="Take photo" onPress={() => add('camera')} />
+        <Btn flex label="From gallery" onPress={() => add('gallery')} />
+      </Row>
+      {!list.length ? <T color={colors.muted}>No extra photos yet.</T> : null}
+      {list.map((p) => (
+        <Card key={p.id}>
+          <View style={{ alignItems: 'center' }}><Photo name={p.photo} size={220} /></View>
+          <T bold>{p.label}</T>
+          <Btn kind="danger" label="Remove photo" onPress={() => remove(p)} />
+        </Card>
+      ))}
+      {taker.element}
     </Page>
   );
 }

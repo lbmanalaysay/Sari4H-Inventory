@@ -19,6 +19,8 @@ export function Settings() {
   const [rules, setRules] = useState({
     markup: moneyInput(s.loadMarkup), step: moneyInput(s.feeStep), fee: moneyInput(s.feePerStep),
     remind: String(s.remindDays), expiry: String(s.expiryDays),
+    loadPct: String(s.loadPct / 100), gcashPct: String(s.gcashPct / 100),
+    minBelow: moneyInput(s.minBelow), minMargin: moneyInput(s.minMargin),
   });
   const [busy, setBusy] = useState(false);
   useEffect(() => { loadPin(db).then((p) => setHasPin(!!p)); }, [db, pinPage]);
@@ -40,7 +42,14 @@ export function Settings() {
     if (!Number.isInteger(remind) || remind < 1 || remind > 365 || !Number.isInteger(expiry) || expiry < 1 || expiry > 365) {
       return notify('Not saved', 'Days must be whole numbers from 1 to 365.');
     }
-    update({ loadMarkup: markup, feeStep: step, feePerStep: fee, remindDays: remind, expiryDays: expiry });
+    const loadPct = Number(rules.loadPct || '0'), gcashPct = Number(rules.gcashPct || '0');
+    const minBelow = parseMoney(rules.minBelow || '0'), minMargin = parseMoney(rules.minMargin || '0');
+    if (!(loadPct >= 0 && loadPct <= 100) || !(gcashPct >= 0 && gcashPct <= 100)) return notify('Not saved', 'The percent must be from 0 to 100.');
+    if (minBelow === null || minMargin === null) return notify('Not saved', 'Please check the minimum amounts.');
+    update({
+      loadMarkup: markup, feeStep: step, feePerStep: fee, remindDays: remind, expiryDays: expiry,
+      loadPct: Math.round(loadPct * 100), gcashPct: Math.round(gcashPct * 100), minBelow, minMargin,
+    });
     notify('Saved', 'Your prices and reminders were saved.');
   };
 
@@ -105,10 +114,18 @@ export function Settings() {
       <Field label="Extra charge on every e-load (pesos)" value={rules.markup} onChangeText={setR('markup')} keyboardType="decimal-pad" />
       <Field label="GCash fee (pesos) ..." value={rules.fee} onChangeText={setR('fee')} keyboardType="decimal-pad" />
       <Field label="... for every this many pesos (or part of it)" value={rules.step} onChangeText={setR('step')} keyboardType="decimal-pad" />
-      <T size={15} color={colors.muted}>You can still change the fee on each transaction.</T>
+      <Field label="Extra percent on e-load (%)" value={rules.loadPct} onChangeText={setR('loadPct')} keyboardType="decimal-pad" />
+      <Field label="Extra percent on GCash cash in / out (%)" value={rules.gcashPct} onChangeText={setR('gcashPct')} keyboardType="decimal-pad" />
+      <Field label="Small amounts: up to (pesos)" value={rules.minBelow} onChangeText={setR('minBelow')} keyboardType="decimal-pad" />
+      <Field label="... earn at least (pesos)" value={rules.minMargin} onChangeText={setR('minMargin')} keyboardType="decimal-pad" />
+      <T size={15} color={colors.muted}>Example: up to ₱100 earn at least ₱25, so a ₱10 transfer is charged ₱35. The extra is added to the flat charge and the GCash fee above. You can still change it on each transaction.</T>
       <Field label="Utang: remind me to collect after (days)" value={rules.remind} onChangeText={setR('remind')} keyboardType="number-pad" />
       <Field label="Warn about expiry (days before)" value={rules.expiry} onChangeText={setR('expiry')} keyboardType="number-pad" />
       <Btn kind="go" label="Save these" onPress={saveRules} />
+
+      <T size={22} bold style={{ marginTop: 10 }}>Pending orders</T>
+      <Btn kind={s.holdPending ? 'picked' : 'plain'} label={s.holdPending ? 'Pending orders hold the stock: Yes' : 'Pending orders hold the stock: No'} onPress={() => update({ holdPending: !s.holdPending })} />
+      <T size={15} color={colors.muted}>Yes: items set aside are taken off the stock until paid or cancelled.</T>
 
       <T size={22} bold style={{ marginTop: 10 }}>PIN</T>
       <T color={colors.muted}>A PIN is asked before opening Reports, cancelling sales, payments or load, deleting items, and restoring a backup.</T>

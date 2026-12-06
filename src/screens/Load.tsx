@@ -3,7 +3,7 @@ import { Image, View } from 'react-native';
 import { useApp, useDb } from '../app-context';
 import { fmtDate, fmtTime, moneyInput, parseMoney, peso } from '../format';
 import {
-  cashDue, findRef, getWallets, KIND_LABEL, loadBetween, LoadKind, LoadTx, lowWallets, normalizeNumber, PROVIDERS, Provider,
+  amountForBudget, cashDue, findRef, getWallets, KIND_LABEL, loadBetween, LoadKind, LoadTx, lowWallets, normalizeNumber, PROVIDERS, Provider,
   providerLabel, recordLoad, setWallet, suggestFee, voidLoad, Wallet, walletDelta, walletOf,
 } from '../load';
 import { usePin } from '../pin-ui';
@@ -11,6 +11,7 @@ import { deletePhotos, photoUri, pickPhoto } from '../photos';
 import { getPerson, limitState, PersonSummary } from '../utang';
 import { Btn, Card, Field, Page, Row, Seg, T, useDialog } from '../ui';
 import { PersonPicker } from './PersonPicker';
+import { holdLoad } from '../pending';
 
 const LOAD_AMOUNTS = [10, 20, 30, 50, 100, 150, 200, 300, 500];
 const GCASH_AMOUNTS = [100, 200, 500, 1000, 2000, 3000, 5000];
@@ -43,7 +44,19 @@ export function LoadPage({ onClose }: { onClose(): void }) {
   const prov: Provider = tab === 'gcash' ? 'gcash' : provider;
   const amt = parseMoney(amount) ?? 0;
   const feeValue = fee.trim() === '' ? 0 : parseMoney(fee);
-  const rules = { loadMarkup: settings.loadMarkup, feeStep: settings.feeStep, feePerStep: settings.feePerStep };
+  const rules = {
+    loadMarkup: settings.loadMarkup, feeStep: settings.feeStep, feePerStep: settings.feePerStep,
+    loadPct: settings.loadPct, gcashPct: settings.gcashPct, minBelow: settings.minBelow, minMargin: settings.minMargin,
+  };
+  const [budget, setBudget] = useState('');
+  const onBudget = (t: string) => {
+    setBudget(t);
+    const b = parseMoney(t);
+    if (!b || b <= 0) return;
+    const r = amountForBudget(kind, b, rules);
+    setAmount(r ? String(r.amount / 100) : '');
+    setFeeEdited(false);
+  };
 
   const reload = useCallback(async () => {
     const d = new Date();
@@ -53,7 +66,7 @@ export function LoadPage({ onClose }: { onClose(): void }) {
   }, [db]);
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => { if (!feeEdited) setFee(String(suggestFee(kind, amt, rules) / 100)); },
-    [kind, amt, feeEdited, settings.loadMarkup, settings.feeStep, settings.feePerStep]); // eslint-disable-line react-hooks/exhaustive-deps
+    [kind, amt, feeEdited, settings.loadMarkup, settings.feeStep, settings.feePerStep, settings.loadPct, settings.gcashPct, settings.minBelow, settings.minMargin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const due = feeValue === null ? null : cashDue(kind, amt, feeValue);
   const wallet = wallets.find((w) => w.key === walletOf(kind, prov));
@@ -96,12 +109,24 @@ export function LoadPage({ onClose }: { onClose(): void }) {
       });
       made.current = [];
       const next = cashDue(kind, amt, feeValue);
-      setAmount(''); setNumber(''); setRef(''); setReceipt(null); setNote(''); setFeeEdited(false); setPerson(null);
+      setAmount(''); setBudget(''); setNumber(''); setRef(''); setReceipt(null); setNote(''); setFeeEdited(false); setPerson(null);
       await reload();
       notify('Saved', asUtang ? `Added to the utang of ${asUtang.name}.` : next < 0 ? `Give the customer ${peso(-next)} in cash.` : `Collect ${peso(next)} in cash.`);
     } catch (e) {
       notify('Not saved', (e as Error).message);
     }
+    busy.current = false;
+  };
+
+  const setAside = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      if (feeValue === null) throw new Error('Please check the fee.');
+      await holdLoad(db, { kind, provider: prov, number: number.trim() || null, amount: amt, fee: feeValue, ref: null, receipt: null, note: note.trim() || null, personId: null }, note);
+      setAmount(''); setBudget(''); setNumber(''); setNote(''); setFeeEdited(false);
+      notify('Saved as pending', 'Open Pending orders on the Sell screen when the customer pays.');
+    } catch (e) { notify('Not saved', (e as Error).message); }
     busy.current = false;
   };
 
@@ -116,6 +141,7 @@ export function LoadPage({ onClose }: { onClose(): void }) {
       footer={
         <>
           <Btn kind="go" height={64} label={kind === 'cashout' ? 'Save (give cash)' : 'Save (cash)'} disabled={!amt || due === null} onPress={() => save(null)} />
+          {kind === 'load' && prov !== 'gcash' ? <Btn label="Save as pending (not paid yet)" disabled={!amt || due === null} onPress={setAside} /> : null}
           {kind !== 'cashout' ? <Btn kind="danger" label="Put on utang" disabled={!amt || due === null} onPress={() => (person ? save(person) : setPicking(true))} /> : null}
         </>
       }>
@@ -143,10 +169,13 @@ export function LoadPage({ onClose }: { onClose(): void }) {
       <T bold>Amount</T>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {(tab === 'load' ? LOAD_AMOUNTS : GCASH_AMOUNTS).map((a) => (
-          <View key={a} style={{ minWidth: '22%', flexGrow: 1 }}><Btn height={54} kind={amt === a * 100 ? 'picked' : 'plain'} label={`₱${a}`} onPress={() => { setAmount(String(a)); setFeeEdited(false); }} /></View>
+          <View key={a} style={{ minWidth: '22%', flexGrow: 1 }}><Btn height={54} kind={amt === a * 100 ? 'picked' : 'plain'} label={`₱${a}`} onPress={() => { setAmount(String(a)); setBudget(''); setFeeEdited(false); }} /></View>
         ))}
       </View>
-      <Field label="Amount in pesos" value={amount} onChangeText={(t) => { setAmount(t); setFeeEdited(false); }} keyboardType="decimal-pad" />
+      <Field label="Amount in pesos" value={amount} onChangeText={(t) => { setAmount(t); setBudget(''); setFeeEdited(false); }} keyboardType="decimal-pad" />
+      <Field label="Or: the customer only has (pesos)" value={budget} onChangeText={onBudget} keyboardType="decimal-pad" placeholder="Example: 1000" />
+      {budget && amt ? <T bold color={colors.go}>Load {peso(amt)}. The customer pays {peso(amt + (feeValue ?? 0))}.</T> : null}
+      {budget && !amt && parseMoney(budget) ? <T color={colors.warn}>That is too small after your margin.</T> : null}
       <Field label={kind === 'load' ? 'Extra charge (your earning)' : 'Fee (your earning)'} value={fee}
         onChangeText={(t) => { setFee(t); setFeeEdited(true); }} keyboardType="decimal-pad" />
       {kind === 'load' ? <Field label="Promo or note (optional)" value={note} onChangeText={setNote} selectTextOnFocus={false} /> : null}

@@ -268,3 +268,101 @@ test('backup then restore on an empty phone brings everything back, including ph
   await expect(restoreBackup(db)).rejects.toThrow(/not a Tindahan backup/);
   expect((await searchItems(db, '')).length).toBe(1);
 });
+
+test('no item found while selling: add it right there and it goes into the cart', async () => {
+  await render(<App />);
+  await type('Search item', 'Noodles');
+  await screen.findByText('No item found.');
+  await press('Add this item');
+  expect((await screen.findByLabelText('Name')).props.value).toBe('Noodles');
+  await type('Selling price per piece', '15');
+  await pressOpen('Save item');
+  await press('Add to cart');
+  await screen.findByText(/1 pc × ₱15/);
+  expect(await count('SELECT COUNT(*) AS n FROM items')).toBe(1);
+});
+
+test('pending order holds stock, then is paid in cash', async () => {
+  await render(<App />);
+  await migrate(db);
+  await saveItem(db, item());
+  await tab('Items'); await tab('Sell');
+  await type('Search item', 'Sar'); await press('Sardines'); await press('+5'); await press('Add to cart');
+  await press('PENDING (not paid yet)');
+  await type('Name or note (optional)', 'Aling Rosa');
+  await pressOpen('Save as pending');
+  await screen.findByText('Saved as pending'); await ok();
+  expect((await db.getFirstAsync('SELECT stock AS n FROM items', [])).n).toBe(24000 - 6000);
+  await press('Pending orders (1)');
+  await screen.findByText(/Aling Rosa/);
+  await press('Paid in cash');
+  await press('Exact amount');
+  await pressOpen('Finish sale');
+  await screen.findByText('Sale saved'); await ok();
+  expect(await count('SELECT COUNT(*) AS n FROM sales')).toBe(1);
+  expect((await db.getFirstAsync('SELECT stock AS n FROM items', [])).n).toBe(24000 - 6000);
+  expect(await count("SELECT COUNT(*) AS n FROM pending WHERE status = 'done'")).toBe(1);
+});
+
+test('our own crop screen: big Finish Photo button, zoom buttons, square saved', async () => {
+  picker.launchCameraAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///cache/p.jpg', width: 1200, height: 900 }] });
+  await render(<App />);
+  await tab('Items');
+  await press('Add without barcode');
+  await pressOpen('Take photo');
+  await screen.findByText('Adjust photo');
+  await screen.findByText('Retake');
+  await press('Zoom in');
+  await pressOpen('Finish Photo');
+  await waitFor(() => expect((globalThis as any).__lastCrop).toBeDefined());
+  const c = (globalThis as any).__lastCrop;
+  expect(c.width).toBe(c.height);
+  expect(c.width).toBeLessThan(900);
+  await waitFor(() => expect([...fs.__files.keys()].some((k: string) => k.includes('/photos/') || k.includes('doc/photos'))).toBe(true));
+  expect(screen.queryByText('Adjust photo')).toBeNull();
+});
+
+test('e-load: customer only has an amount, margin is worked out (percent and minimum)', async () => {
+  await migrate(db);
+  await db.runAsync("INSERT OR REPLACE INTO settings (key,value) VALUES ('app', ?)", [JSON.stringify({ loadPct: 500, minBelow: 10000, minMargin: 2500 })]);
+  await render(<App />);
+  await press('Load and GCash');
+  await type('Or: the customer only has (pesos)', '1000');
+  await screen.findByText(/Load ₱952/);
+  await screen.findByText(/pays ₱1,000/);
+  await type('Amount in pesos', '10'); // small amount: minimum margin 25
+  expect((await screen.findByLabelText('Extra charge (your earning)')).props.value).toBe('25');
+});
+
+test('bulk price shows in the quantity screen and the cart', async () => {
+  await render(<App />);
+  await migrate(db);
+  await saveItem(db, item({ name: 'Egg', price: 1000, cost: 800, bulk_qty: 12000, bulk_price: 900 }));
+  await tab('Items'); await tab('Sell');
+  await type('Search item', 'Egg'); await press('Egg');
+  await type('Quantity', '12');
+  await screen.findByText('Bulk price applied');
+  await press('Add to cart');
+  await screen.findByText(/12 pc × ₱9.00 \(bulk price\)/);
+});
+
+test('reports: line graph for a month', async () => {
+  await render(<App />);
+  await tab('Reports');
+  await pressBtn('Month');
+  await screen.findByLabelText('Line graph');
+});
+
+test('settings: percent, minimum margin and the pending switch are saved', async () => {
+  await render(<App />);
+  await tab('Settings');
+  await type('Extra percent on e-load (%)', '5');
+  await type('Small amounts: up to (pesos)', '100');
+  await type('... earn at least (pesos)', '25');
+  await press('Save these');
+  await screen.findByText('Your prices and reminders were saved.'); await ok();
+  await press('Pending orders hold the stock: Yes');
+  await screen.findByText('Pending orders hold the stock: No');
+  const row = await db.getFirstAsync("SELECT value AS v FROM settings WHERE key='app'", []);
+  expect(JSON.parse(row.v)).toMatchObject({ loadPct: 500, minBelow: 10000, minMargin: 2500, holdPending: false });
+});

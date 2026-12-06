@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { useApp, useDb } from '../app-context';
-import { CartLine, cartLineTotal, findByBarcode, Item, quickItems, recordSale, searchItems, stockUsed, unitPrice } from '../db';
+import { bulkApplies, CartLine, cartLineTotal, findByBarcode, getItem, isMeasured, Item, quickItems, recordSale, searchItems, stockUsed, unitPrice, unitWord } from '../db';
+import { holdSale, pendingCount } from '../pending';
 import { lineTotal, moneyInput, parseMoney, parseQty, peso, qtyText } from '../format';
 import { getPerson, limitState, PersonSummary } from '../utang';
 import { Btn, Field, Page, Photo, Row, T, useDialog } from '../ui';
@@ -9,6 +10,8 @@ import { LoadPage } from './Load';
 import { PersonPicker } from './PersonPicker';
 import { ItemForm } from './ItemForm';
 import { Scanner } from './Scanner';
+import { Checkout } from './Checkout';
+import { PendingPage } from './Pending';
 import { ItemRow } from './ItemRow';
 
 interface Editing { line: CartLine; index: number | null }
@@ -33,6 +36,12 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
   const [quick, setQuick] = useState(false);
   const [loadOpen, setLoadOpen] = useState(false);
   const [hasSales, setHasSales] = useState(false);
+  const [newName, setNewName] = useState<string | null>(null);
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const [pendingN, setPendingN] = useState(0);
+  const refreshPending = React.useCallback(() => { pendingCount(db).then(setPendingN); }, [db]);
+  useEffect(() => { refreshPending(); }, [refreshPending]);
   const busy = useRef(false); // stops a double tap from saving the same utang sale twice
 
   // Pick up price, name or stock changes made in the Items tab.
@@ -135,6 +144,7 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
         <Btn flex label="Quick items" onPress={() => setQuick(true)} />
         <Btn flex label="Load and GCash" onPress={() => setLoadOpen(true)} />
       </Row>
+      <Btn label={pendingN ? `Pending orders (${pendingN})` : 'Pending orders'} onPress={() => setPendingOpen(true)} />
       <Field label="Search item" value={search} onChangeText={setSearch} placeholder="Type item name" selectTextOnFocus={false} />
       {searching ? <Btn label="Close search" onPress={() => setSearch('')} /> : null}
     </View>
@@ -144,14 +154,19 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
     <View style={{ flex: 1 }}>
       <FlatList<ListRow> data={rows} keyExtractor={(r, i) => (r.kind === 'item' ? 'i' + r.item.id : 'c' + i)}
         keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }} ListHeaderComponent={header}
-        ListEmptyComponent={<T color={colors.muted}>{searching ? 'No item found.' : 'The cart is empty. Scan or search an item.'}</T>}
+        ListEmptyComponent={searching ? (
+          <View style={{ gap: 10 }}>
+            <T color={colors.muted}>No item found.</T>
+            <Btn kind="accent" height={64} label="Add this item" onPress={() => setNewName(search.trim())} />
+          </View>
+        ) : <T color={colors.muted}>The cart is empty. Scan or search an item.</T>}
         renderItem={({ item: r }) => r.kind === 'item' ? <ItemRow item={r.item} onPress={() => start(r.item)} /> : (
           <Pressable accessibilityRole="button" onPress={() => setEditing({ line: r.line, index: r.index })}
             style={{ flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: colors.card, borderRadius: 14, padding: 10 }}>
             <Photo name={r.line.item.thumb} size={60} />
             <View style={{ flex: 1 }}>
               <T bold>{r.line.item.name}</T>
-              <T color={colors.muted}>{qtyText(r.line.qty)} {r.line.pack ? 'pack' : r.line.item.unit === 'kg' ? 'kg' : 'pc'} × {peso(unitPrice(r.line))}</T>
+              <T color={colors.muted}>{qtyText(r.line.qty)} {unitWord(r.line.item.unit, r.line.pack)} × {peso(unitPrice(r.line))}{bulkApplies(r.line) ? ' (bulk price)' : ''}</T>
               <T bold size={22}>{peso(cartLineTotal(r.line))}</T>
               {short(r.line) ? <T size={15} color={colors.warn}>More than the saved stock</T> : null}
             </View>
@@ -166,6 +181,7 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
             <Btn flex kind="go" height={64} label="CASH" onPress={() => setPaying(true)} />
             <Btn flex kind="danger" height={64} label={target ? 'ADD UTANG' : 'UTANG'} onPress={() => (target ? charge(target) : setPicking(true))} />
           </Row>
+          {!target ? <Btn label="PENDING (not paid yet)" onPress={() => setHolding(true)} /> : null}
         </View>
       ) : null}
 
@@ -173,6 +189,20 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
       {newCode !== null ? (
         <ItemForm barcode={newCode} onClose={() => setNewCode(null)}
           onSaved={async (code) => { setNewCode(null); const f = code ? await findByBarcode(db, code) : null; if (f) start(f.item, f.pack); }} />
+      ) : null}
+      {newName !== null ? (
+        <ItemForm name={newName} onClose={() => setNewName(null)}
+          onSaved={async (_code, id) => { setNewName(null); const it = await getItem(db, id); if (it) start(it); }} />
+      ) : null}
+      {pendingOpen ? <PendingPage onClose={() => setPendingOpen(false)} onChanged={refreshPending} /> : null}
+      {holding ? (
+        <HoldPage total={total} hold={settings.holdPending} onClose={() => setHolding(false)}
+          onSave={async (note) => {
+            await holdSale(db, cart, note, settings.holdPending);
+            setCart([]); setHolding(false); setSearch('');
+            refreshPending();
+            notify('Saved as pending', settings.holdPending ? 'The items are set aside. Open Pending orders when the customer pays.' : 'Open Pending orders when the customer pays.');
+          }} />
       ) : null}
       {quick ? <QuickPage cart={cart} onAdd={quickAdd} onWeigh={start} onClose={() => setQuick(false)} /> : null}
       {editing ? (
@@ -191,7 +221,7 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
           }} />
       ) : null}
       {picking ? <PersonPicker onClose={() => setPicking(false)} onPick={(p: PersonSummary) => { setPicking(false); charge(p); }} /> : null}
-      {loadOpen ? <LoadPage onClose={() => setLoadOpen(false)} /> : null}
+      {loadOpen ? <LoadPage onClose={() => { setLoadOpen(false); refreshPending(); }} /> : null}
     </View>
   );
 }
@@ -215,13 +245,13 @@ function QuickPage({ cart, onAdd, onWeigh, onClose }: {
           const n = inCart(i);
           return (
             <Pressable key={i.id} accessibilityRole="button" accessibilityLabel={`${i.name}, ${peso(i.price)}`}
-              onPress={() => { if (i.unit === 'kg') onWeigh(i); else { feedback(); onAdd(i); } }}
+              onPress={() => { if (isMeasured(i.unit)) onWeigh(i); else { feedback(); onAdd(i); } }}
               style={({ pressed }) => ({ width: '47%', flexGrow: 1, backgroundColor: colors.card, borderRadius: 14, padding: 10, alignItems: 'center', gap: 4,
                 borderWidth: n ? 3 : 0, borderColor: colors.accent, opacity: pressed ? 0.7 : 1 })}>
               <Photo name={i.thumb} size={110} />
               <T bold size={19} numberOfLines={2} style={{ textAlign: 'center' }}>{i.name}</T>
-              <T size={22} bold>{peso(i.price)}{i.unit === 'kg' ? ' / kg' : ''}</T>
-              {n ? <T bold color={colors.accent}>In cart: {qtyText(n)}</T> : <T color={colors.muted}>{i.unit === 'kg' ? 'Tap to weigh' : 'Tap to add'}</T>}
+              <T size={22} bold>{peso(i.price)}{i.unit === 'pc' ? '' : ` / ${i.unit}`}</T>
+              {n ? <T bold color={colors.accent}>In cart: {qtyText(n)}</T> : <T color={colors.muted}>{isMeasured(i.unit) ? 'Tap to measure' : 'Tap to add'}</T>}
             </Pressable>
           );
         })}
@@ -235,13 +265,13 @@ function QtyPage({ editing, onDone, onRemove, onClose }: {
 }) {
   const { colors } = useApp();
   const { item } = editing.line;
-  const kg = item.unit === 'kg';
+  const kg = isMeasured(item.unit);
   const [pack, setPack] = useState(editing.line.pack);
   const [qty, setQty] = useState(qtyText(editing.line.qty));
   const [amount, setAmount] = useState(editing.line.amount === null ? '' : moneyInput(editing.line.amount));
   const [custom, setCustom] = useState(editing.line.price == null ? '' : moneyInput(editing.line.price));
   const cv = custom.trim() ? parseMoney(custom) : null;
-  const price = unitPrice({ item, pack, price: cv });
+  const price = unitPrice({ item, pack, price: cv, qty: parseQty(qty) ?? 0 });
   const q = parseQty(qty);
   const a = amount ? parseMoney(amount) : null;
   const valid = !!q && q > 0 && (kg || q % 1000 === 0) && (!amount || !!a) && (!custom.trim() || (!!cv && cv > 0));
@@ -265,7 +295,7 @@ function QtyPage({ editing, onDone, onRemove, onClose }: {
           : <Btn kind="danger" label="Remove from cart" onPress={onRemove} />}
       </>}>
       <View style={{ alignItems: 'center' }}><Photo name={item.photo} size={180} /></View>
-      <T size={22}>{peso(price)}{kg ? ' per kg' : pack ? ` per pack of ${qtyText(item.pack_size! * 1000)}` : ' each'}</T>
+      <T size={22}>{peso(price)}{kg ? ` per ${item.unit}` : pack ? ` per pack of ${qtyText(item.pack_size! * 1000)}` : ' each'}</T>
       {item.pack_size ? (
         <Row>
           <Btn flex kind={pack ? 'plain' : 'picked'} label="Piece" onPress={() => { setPack(false); setCustom(''); }} />
@@ -274,8 +304,11 @@ function QtyPage({ editing, onDone, onRemove, onClose }: {
       ) : null}
       {kg ? (
         <>
-          <Row>{['0.25', '0.5', '1', '2'].map((v) => <Btn key={v} flex kind={qty === v && !amount ? 'picked' : 'plain'} label={`${v} kg`} onPress={() => typeQty(v)} />)}</Row>
-          <Field label="Kilos" value={qty} onChangeText={typeQty} keyboardType="decimal-pad" />
+          <Row>{(item.unit === 'L'
+            ? [['0.05', '50 ml'], ['0.1', '100 ml'], ['0.25', '250 ml'], ['0.5', '500 ml'], ['1', '1 L']]
+            : [['0.25', '0.25 kg'], ['0.5', '0.5 kg'], ['1', '1 kg'], ['2', '2 kg']]
+          ).map(([v, label]) => <Btn key={v} flex kind={qty === v && !amount ? 'picked' : 'plain'} label={label} onPress={() => typeQty(v)} />)}</Row>
+          <Field label={item.unit === 'L' ? 'Liters (0.25 = 250 ml)' : 'Kilos'} value={qty} onChangeText={typeQty} keyboardType="decimal-pad" />
           <Field label="Or amount in pesos" value={amount} onChangeText={typeAmount} keyboardType="decimal-pad" placeholder="Example: 20" />
         </>
       ) : (
@@ -290,37 +323,28 @@ function QtyPage({ editing, onDone, onRemove, onClose }: {
       )}
       <Field label="Price for this sale only (optional)" value={custom} onChangeText={(t) => { setCustom(t); setAmount(''); }} keyboardType="decimal-pad"
         placeholder={`Saved price: ${peso(unitPrice({ item, pack }))}`} />
+      {!pack && !custom.trim() && bulkApplies({ item, pack, qty: q ?? 0 }) ? <T bold color={colors.go}>Bulk price applied</T> : null}
       {custom.trim() ? <T color={colors.muted}>The saved price of the item does not change.</T> : null}
       {!valid ? <T color={colors.warn}>{kg ? 'Type a weight or amount.' : 'Type a whole number.'}</T> : null}
     </Page>
   );
 }
 
-function Checkout({ total, onPay, onClose }: { total: number; onPay(cash: number): Promise<void>; onClose(): void }) {
-  const { colors } = useApp();
+function HoldPage({ total, hold, onSave, onClose }: { total: number; hold: boolean; onSave(note: string): Promise<void>; onClose(): void }) {
   const { notify } = useDialog();
-  const [cash, setCash] = useState('');
-  const busy = useRef(false); // stops a double tap from saving the sale twice
-  const paid = parseMoney(cash);
-  const enough = paid !== null && paid >= total;
-  const bills = [20, 50, 100, 200, 500, 1000].filter((b) => b * 100 >= total);
-  const finish = async () => {
-    if (busy.current || !enough) return;
+  const [note, setNote] = useState('');
+  const busy = useRef(false);
+  const save = async () => {
+    if (busy.current) return;
     busy.current = true;
-    try { await onPay(paid!); } catch (e) { busy.current = false; notify('Sale not saved', (e as Error).message); }
+    try { await onSave(note); } catch (e) { busy.current = false; notify('Not saved', (e as Error).message); }
   };
   return (
-    <Page title="Cash payment" onClose={onClose}
-      footer={<Btn kind="go" height={70} disabled={!enough} label="Finish sale" onPress={finish} />}>
-      <T>Total to pay</T>
-      <T size={44} bold>{peso(total)}</T>
-      <Btn label="Exact amount" onPress={() => setCash(moneyInput(total))} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-        {bills.map((b) => <View key={b} style={{ minWidth: '30%', flexGrow: 1 }}><Btn height={64} kind={paid === b * 100 ? 'picked' : 'plain'} label={`₱${b}`} onPress={() => setCash(String(b))} /></View>)}
-      </View>
-      <Field label="Cash received" value={cash} onChangeText={setCash} keyboardType="decimal-pad" />
-      <T>Change (sukli)</T>
-      <T size={56} bold color={enough ? colors.go : colors.muted}>{enough ? peso(paid! - total) : '—'}</T>
+    <Page title="Set aside as pending" onClose={onClose} footer={<Btn kind="go" height={64} label="Save as pending" onPress={save} />}>
+      <T>Total</T>
+      <T size={40} bold>{peso(total)}</T>
+      <Field label="Name or note (optional)" value={note} onChangeText={setNote} selectTextOnFocus={false} placeholder="Example: Aling Rosa, promo load" />
+      <T>{hold ? 'The items are taken off your stock now, so they cannot be sold twice. If you cancel the order they come back.' : 'The items stay in your stock until the customer pays.'}</T>
     </Page>
   );
 }

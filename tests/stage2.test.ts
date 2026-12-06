@@ -320,3 +320,121 @@ test('price changes are logged, old sales keep their price, and a one-time price
   assert.equal(h.length, 1);
   assert.deepEqual([h[0].old_price, h[0].new_price], [2500, 2800]);
 });
+
+import { suggestFee, amountForBudget } from '../src/load';
+import { holdSale, confirmPendingSale, cancelPending, listPending, holdLoad, confirmPendingLoad } from '../src/pending';
+import { salesSeries } from '../src/reports';
+
+const R = { loadMarkup: 0, feeStep: 50000, feePerStep: 0, loadPct: 500, gcashPct: 200, minBelow: 10000, minMargin: 2500 };
+
+test('margin: percent, minimum on small amounts, and the budget calculator', () => {
+  assert.equal(suggestFee('load', 50000, R), 2500); // 5% of 500 = 25
+  assert.equal(suggestFee('load', 1000, R), 2500); // ₱10 load: minimum margin 25
+  assert.equal(suggestFee('load', 10000, R), 2500); // at the limit: 5% = 5, minimum applies
+  assert.equal(suggestFee('load', 20000, R), 1000); // above the limit: 5% = 10
+  assert.equal(suggestFee('cashin', 100000, R), 2000);
+  assert.equal(suggestFee('load', 0, R), 0);
+  const b = amountForBudget('load', 100000, R)!;
+  assert.ok(b.amount + b.fee <= 100000 && b.amount + 100 + suggestFee('load', b.amount + 100, R) > 100000);
+  assert.equal(b.fee, suggestFee('load', b.amount, R));
+  assert.equal(amountForBudget('load', 50, R), null);
+  assert.deepEqual(amountForBudget('load', 3500, R), { amount: 1000, fee: 2500, total: 3500 });
+});
+
+test('bulk price applies from the bulk quantity, and liters sell in parts', async () => {
+  const { db } = await withItems();
+  await saveItem(db, item({ name: 'Egg', price: 1000, cost: 800, stock: 90000, bulk_qty: 12000, bulk_price: 900 }));
+  await saveItem(db, item({ name: 'Oil', unit: 'L', price: 12000, cost: 10000, stock: 5000 }));
+  const [egg] = await searchItems(db, 'Egg'); const [oil] = await searchItems(db, 'Oil');
+  assert.equal(oil.unit, 'L');
+  const s1 = await recordSale(db, [line(egg, 11000)], 11000);
+  const s2 = await recordSale(db, [line(egg, 12000)], 10800);
+  const s3 = await recordSale(db, [line(oil, 250)], 3000);
+  const t = async (id: number) => (await db.getFirstAsync<any>('SELECT price,total FROM sale_lines WHERE sale_id = ?', [id]))!;
+  assert.equal((await t(s1)).total, 11000); assert.equal((await t(s2)).price, 900); assert.equal((await t(s2)).total, 10800);
+  assert.equal((await t(s3)).total, 3000);
+  await assert.rejects(saveItem(db, item({ name: 'Bad', bulk_qty: 5000, bulk_price: null })));
+});
+
+test('pending: hold stock, confirm at the saved price, cancel gives stock back', async () => {
+  const { db, sardines } = await withItems();
+  const stock = async () => (await db.getFirstAsync<any>('SELECT stock FROM items WHERE id = ?', [sardines.id]))!.stock;
+  const id = await holdSale(db, [line(sardines, 3000)], 'Mang Tonyo', true);
+  assert.equal(await stock(), 21000);
+  await saveItem(db, item({ name: 'Sardines', price: 9900, cost: 2000, stock: 21000 }), sardines.id); // price changes meanwhile
+  const sid = await confirmPendingSale(db, id, 7500);
+  assert.equal(await stock(), 21000); // not taken off twice
+  assert.equal((await db.getFirstAsync<any>('SELECT total FROM sales WHERE id = ?', [sid]))!.total, 7500);
+  await assert.rejects(confirmPendingSale(db, id, 7500)); // already done
+  assert.equal((await listPending(db)).length, 0);
+  await voidSale(db, sid);
+  assert.equal(await stock(), 24000);
+  const id2 = await holdSale(db, [line(sardines, 2000)], '', true);
+  assert.equal(await stock(), 22000);
+  await cancelPending(db, id2);
+  assert.equal(await stock(), 24000);
+  const id3 = await holdSale(db, [line(sardines, 2000)], '', false); // no hold
+  assert.equal(await stock(), 24000);
+  await confirmPendingSale(db, id3, 99999);
+  assert.equal(await stock(), 22000);
+});
+
+test('pending e-load becomes a load record when paid', async () => {
+  const { db } = await withItems();
+  const id = await holdLoad(db, { kind: 'load', provider: 'smart', number: '0917 123 4567', amount: 5000, fee: 500, ref: null, receipt: null, note: null, personId: null }, 'Promo');
+  await assert.rejects(holdLoad(db, { kind: 'load', provider: 'gcash', number: '09171234567', amount: 5000, fee: 0, ref: null, receipt: null, note: null, personId: null }, ''));
+  assert.equal((await listPending(db))[0].number, '09171234567');
+  await confirmPendingLoad(db, id);
+  assert.equal((await db.getFirstAsync<any>("SELECT COUNT(*) AS n FROM load_tx", []))!.n, 1);
+  assert.equal((await listPending(db)).length, 0);
+});
+
+test('graph series: one point per day or month', async () => {
+  const { db, sardines } = await withItems();
+  const t = new Date(2026, 10, 5, 10).getTime();
+  await recordSale(db, [line(sardines, 2000)], 5000, t);
+  await recordSale(db, [line(sardines, 1000)], 2500, new Date(2026, 10, 20).getTime());
+  const m = await salesSeries(db, 'month', t);
+  assert.equal(m.sales.length, 30); assert.equal(m.sales[4], 5000); assert.equal(m.profit[4], 1000); assert.equal(m.sales[19], 2500);
+  const y = await salesSeries(db, 'year', t);
+  assert.equal(y.sales.length, 12); assert.equal(y.sales[10], 7500);
+});
+
+import { baseScale, clampView, cropRect, zoomBy } from '../src/crop';
+test('crop maths: the square stays inside the picture and zoom keeps it covered', () => {
+  const w = 1200, h = 900, F = 360;
+  const r0 = cropRect({ zoom: 1, ox: 0, oy: 0 }, w, h, F);
+  assert.deepEqual(r0, { originX: 150, originY: 0, width: 900, height: 900 });
+  const z = zoomBy({ zoom: 1, ox: 0, oy: 0 }, 2, w, h, F);
+  assert.equal(cropRect(z, w, h, F).width, 450);
+  // dragging far away is stopped at the picture edge
+  const far = clampView({ zoom: 1, ox: 9999, oy: 9999 }, w, h, F);
+  const r1 = cropRect(far, w, h, F);
+  assert.equal(r1.originX, 0); assert.equal(r1.originY, 0);
+  const far2 = clampView({ zoom: 9, ox: -9999, oy: -9999 }, w, h, F);
+  assert.equal(far2.zoom, 5);
+  const r2 = cropRect(far2, w, h, F);
+  assert.ok(r2.originX + r2.width <= w && r2.originY + r2.height <= h);
+  assert.ok(baseScale(w, h, F) > 0);
+});
+
+import { addPersonPhoto, listPersonPhotos, savePerson as savePerson2, setPersonPhoto, recordPayment, addManualDebt, removePersonPhoto } from '../src/utang';
+import { exportData, photoNames, importData } from '../src/backup';
+test('photos of a person, family and a payment survive backup and restore', async () => {
+  const { db } = await withItems();
+  const id = await savePerson2(db, { name: 'Rosa', phone: null, limit_amount: null });
+  await setPersonPhoto(db, id, 'rosa.jpg', 'rosa-s.jpg');
+  const pid = await addPersonPhoto(db, id, 'Anak', 'anak.jpg', 'anak-s.jpg');
+  await addManualDebt(db, id, 'old', 5000);
+  await recordPayment(db, id, 1000, null, Date.now(), 'proof.jpg');
+  assert.equal((await listPersonPhotos(db, id)).length, 1);
+  const data = await exportData(db);
+  const names = photoNames(data);
+  for (const n of ['rosa.jpg', 'rosa-s.jpg', 'anak.jpg', 'anak-s.jpg', 'proof.jpg']) assert.ok(names.includes(n), n);
+  const other = open(); await migrate(other);
+  await importData(other, JSON.parse(JSON.stringify(data)));
+  assert.equal((await listPersonPhotos(other, id))[0].label, 'Anak');
+  assert.equal((await other.getFirstAsync<any>('SELECT photo FROM payments', []))!.photo, 'proof.jpg');
+  await removePersonPhoto(other, pid);
+  assert.equal((await listPersonPhotos(other, id)).length, 0);
+});

@@ -1,5 +1,5 @@
 import type { Db, Item } from './db';
-import { csvRow, fmtDate, fmtTime, isoDate, peso, periodLabel, Period, qtyText } from './format';
+import { csvRow, fmtDate, fmtTime, isoDate, peso, periodLabel, periodRange, Period, qtyText } from './format';
 import { loadBetween, loadCsvRows } from './load';
 
 export interface SoldRow { name: string; unit: string; pack: number; qty: number; total: number }
@@ -92,4 +92,22 @@ export async function reportCsv(db: Db, period: Period, anchor: number, from: nu
   }
   out.push('', csvRow(['Load and GCash']), ...loadCsvRows(await loadBetween(db, from, to)));
   return '﻿' + out.join('\r\n') + '\r\n'; // the mark at the start makes Excel read the peso sign correctly
+}
+
+export interface Series { labels: string[]; sales: number[]; profit: number[] }
+/** Sales and profit for each day of a month, or each month of a year, for the line graph. */
+export async function salesSeries(db: Db, period: 'month' | 'year', anchor: number): Promise<Series> {
+  const [from, to] = periodRange(period, anchor);
+  const start = new Date(from);
+  const count = period === 'month' ? new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate() : 12;
+  const bucket = (t: number) => (period === 'month' ? new Date(t).getDate() - 1 : new Date(t).getMonth());
+  const sales = new Array<number>(count).fill(0);
+  const profit = new Array<number>(count).fill(0);
+  const rows = await db.getAllAsync<{ created_at: number; total: number; profit: number }>(
+    `SELECT s.created_at AS created_at, s.total AS total,
+       (SELECT COALESCE(SUM(l.total - l.cost), 0) FROM sale_lines l WHERE l.sale_id = s.id) AS profit
+     FROM sales s WHERE s.voided_at IS NULL AND s.created_at >= ? AND s.created_at < ?`, [from, to]);
+  for (const r of rows) { const b = bucket(r.created_at); sales[b] += r.total; profit[b] += r.profit; }
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return { labels: Array.from({ length: count }, (_, i) => (period === 'month' ? String(i + 1) : names[i])), sales, profit };
 }

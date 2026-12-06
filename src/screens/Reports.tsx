@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useApp, useDb } from '../app-context';
 import { shareCsv } from '../backup-files';
-import { Sale, SaleLine, salesBetween, voidSale } from '../db';
+import { Sale, SaleLine, salesBetween, Unit, unitWord, voidSale } from '../db';
 import {
   fmtDate, fmtIso, fmtTime, isoDate, parseMoney, peso, Period, periodLabel, periodRange, qtyText, shiftPeriod,
 } from '../format';
@@ -10,8 +10,9 @@ import { KIND_LABEL, LoadTx, loadBetween, providerLabel, voidLoad } from '../loa
 import { usePin } from '../pin-ui';
 import { Item } from '../db';
 import {
-  addExpense, cancelExpense, Expense, expensesBetween, expiring, lowStock, report, reportCsv, Report,
+  addExpense, cancelExpense, Expense, expensesBetween, expiring, lowStock, report, reportCsv, Report, salesSeries, Series,
 } from '../reports';
+import { LineChart } from './LineChart';
 import { Btn, Card, Field, Page, PERIOD_OPTIONS, Row, Seg, T, useDialog } from '../ui';
 
 export function Reports() {
@@ -23,6 +24,7 @@ export function Reports() {
   const [r, setR] = useState<Report | null>(null);
   const [low, setLow] = useState<Item[]>([]);
   const [soon, setSoon] = useState<Item[]>([]);
+  const [series, setSeries] = useState<Series | null>(null);
   const [sub, setSub] = useState<'sales' | 'load' | 'expenses' | null>(null);
   const [version, setVersion] = useState(0);
   const [from, to] = periodRange(period, anchor);
@@ -35,10 +37,11 @@ export function Reports() {
       const rep = await report(db, from, to);
       const l = await lowStock(db);
       const e = await expiring(db, settings.expiryDays);
-      if (current) { setR(rep); setLow(l); setSoon(e); }
+      const ser = period === 'day' ? null : await salesSeries(db, period, anchor);
+      if (current) { setR(rep); setLow(l); setSoon(e); setSeries(ser); }
     })();
     return () => { current = false; };
-  }, [db, from, to, version, settings.expiryDays]);
+  }, [db, from, to, period, anchor, version, settings.expiryDays]);
 
   const exportCsv = async () => {
     try {
@@ -73,6 +76,12 @@ export function Reports() {
             <View style={{ flex: 1 }}><Card tone="good"><T size={15}>Net profit</T><T size={24} bold color={r.net < 0 ? colors.danger : colors.go}>{peso(r.net)}</T></Card></View>
           </Row>
           <Card><T size={15}>Utang payments received</T><T size={24} bold>{peso(r.payments)}</T></Card>
+          {series ? (
+            <Card>
+              <T bold>{period === 'month' ? 'Each day of the month' : 'Each month of the year'}</T>
+              <LineChart labels={series.labels} lines={[{ name: 'Sales', values: series.sales, color: colors.link }, { name: 'Profit', values: series.profit, color: colors.go }]} />
+            </Card>
+          ) : null}
           {r.zeroCostSold ? <T size={15} color={colors.warn}>Some sold items have no cost price, so the profit shown is too high. Fill in cost prices in Items.</T> : null}
           <T size={15} color={colors.muted}>Profit counts items when they are sold, even if they are on utang.</T>
           <T size={22} bold>Items sold</T>
@@ -80,7 +89,7 @@ export function Reports() {
           {r.items.map((i, k) => (
             <Card key={k}>
               <Row><T style={{ flex: 1 }} bold>{i.name}</T><T bold>{peso(i.total)}</T></Row>
-              <T color={colors.muted}>{qtyText(i.qty)} {i.pack ? 'pack' : i.unit === 'kg' ? 'kg' : 'pcs'}</T>
+              <T color={colors.muted}>{qtyText(i.qty)} {unitWord(i.unit as Unit, !!i.pack, true)}</T>
             </Card>
           ))}
         </>
@@ -95,7 +104,7 @@ export function Reports() {
       {low.length ? (
         <Card tone="warn">
           <T bold color={colors.warn}>Low stock: buy more</T>
-          {low.map((i) => <T key={i.id}>{i.name}: {qtyText(i.stock)} {i.unit === 'kg' ? 'kg' : 'pcs'} left</T>)}
+          {low.map((i) => <T key={i.id}>{i.name}: {qtyText(i.stock)} {unitWord(i.unit, false, true)} left</T>)}
         </Card>
       ) : null}
       {soon.length ? (

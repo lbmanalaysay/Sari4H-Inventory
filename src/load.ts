@@ -63,11 +63,30 @@ export interface FeeRules {
   loadMarkup: number; // centavos added to every e-load
   feeStep: number; // centavos
   feePerStep: number; // centavos charged for every step (or part of it) of GCash cash in / out
+  loadPct?: number; // extra percent on e-load, in hundredths of a percent (500 = 5%)
+  gcashPct?: number; // extra percent on GCash cash in / out, same units
+  minBelow?: number; // centavos: amounts up to this get at least `minMargin`
+  minMargin?: number; // centavos
 }
+/** What to charge on top: flat part + percent part, never less than the minimum margin on small amounts. Whole pesos, rounded up. */
 export function suggestFee(kind: LoadKind, amount: number, r: FeeRules) {
-  if (kind === 'load') return r.loadMarkup;
-  if (!(amount > 0) || !(r.feeStep > 0)) return 0;
-  return Math.ceil(amount / r.feeStep) * r.feePerStep;
+  if (!(amount > 0)) return 0;
+  const flat = kind === 'load' ? r.loadMarkup : r.feeStep > 0 ? Math.ceil(amount / r.feeStep) * r.feePerStep : 0;
+  const pct = Math.ceil(((amount * ((kind === 'load' ? r.loadPct : r.gcashPct) ?? 0)) / 10000) / 100) * 100;
+  let fee = flat + pct;
+  if ((r.minBelow ?? 0) > 0 && amount <= r.minBelow! && (r.minMargin ?? 0) > fee) fee = r.minMargin!;
+  return fee;
+}
+/**
+ * The customer only has `budget`: the biggest whole-peso amount whose amount + margin fits in it.
+ * For cash out the customer sends amount + fee, so it works the same way.
+ */
+export function amountForBudget(kind: LoadKind, budget: number, r: FeeRules) {
+  for (let a = Math.floor(budget / 100) * 100; a >= 100; a -= 100) {
+    const fee = suggestFee(kind, a, r);
+    if (a + fee <= budget) return { amount: a, fee, total: a + fee };
+  }
+  return null;
 }
 
 export function validateLoad(i: LoadInput) {

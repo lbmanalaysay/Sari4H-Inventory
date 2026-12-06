@@ -17,10 +17,16 @@ export interface Settings {
   remindDays: number; // utang older than this is shown as "collect soon"
   expiryDays: number; // warn this many days before an item expires
   lastBackup: number; // time of the last backup, 0 = never
+  holdPending: boolean; // pending orders take their items off the stock until paid or cancelled
+  loadPct: number; // extra percent on e-load, in hundredths of a percent
+  gcashPct: number; // extra percent on GCash cash in / out
+  minBelow: number; // centavos: amounts up to this get at least the minimum margin
+  minMargin: number; // centavos
 }
 const DEFAULTS: Settings = {
   dark: true, textStep: 1, buttonStep: 1, sound: true, vibrate: true,
   loadMarkup: 0, feeStep: 50000, feePerStep: 0, remindDays: 30, expiryDays: 30, lastBackup: 0,
+  holdPending: true, loadPct: 0, gcashPct: 0, minBelow: 0, minMargin: 0,
 };
 
 const darkColors = {

@@ -9,7 +9,10 @@ export interface Db {
   withExclusiveTransactionAsync(task: (tx: any) => Promise<void>): Promise<void>;
 }
 
-export type Unit = 'pc' | 'kg';
+export type Unit = 'pc' | 'kg' | 'L';
+/** kg and liters are sold in parts; pieces are whole numbers. */
+export const isMeasured = (u: Unit) => u !== 'pc';
+export const unitWord = (u: Unit, pack = false, plural = false) => (pack ? 'pack' : u === 'kg' ? 'kg' : u === 'L' ? 'L' : plural ? 'pcs' : 'pc');
 export interface ItemInput {
   name: string;
   barcode: string | null;
@@ -25,6 +28,8 @@ export interface ItemInput {
   thumb: string | null;
   expiry: string | null; // YYYY-MM-DD
   fav: number; // 1 = shown as a quick button on the Sell screen
+  bulk_qty?: number | null; // thousandths: from this quantity the bulk price applies
+  bulk_price?: number | null; // price per piece (or kg, or liter) at the bulk quantity
 }
 export interface Item extends ItemInput {
   id: number;
@@ -107,6 +112,19 @@ export const MIGRATIONS = [
   `CREATE TABLE price_history (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, changed_at INTEGER NOT NULL,
      old_price INTEGER NOT NULL, new_price INTEGER NOT NULL, old_cost INTEGER NOT NULL, new_cost INTEGER NOT NULL);
    CREATE INDEX price_history_item ON price_history(item_id, changed_at);`,
+  // v1.3: bulk price, pending orders, photos of people and payments.
+  `ALTER TABLE items ADD COLUMN bulk_qty INTEGER;
+   ALTER TABLE items ADD COLUMN bulk_price INTEGER;
+   ALTER TABLE persons ADD COLUMN photo TEXT;
+   ALTER TABLE persons ADD COLUMN thumb TEXT;
+   ALTER TABLE payments ADD COLUMN photo TEXT;
+   CREATE TABLE person_photos (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL, label TEXT NOT NULL,
+     photo TEXT NOT NULL, thumb TEXT, created_at INTEGER NOT NULL);
+   CREATE INDEX person_photos_person ON person_photos(person_id);
+   CREATE TABLE pending (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, kind TEXT NOT NULL, note TEXT,
+     number TEXT, payload TEXT NOT NULL, total INTEGER NOT NULL, hold INTEGER NOT NULL DEFAULT 1,
+     status TEXT NOT NULL DEFAULT 'open', done_at INTEGER, sale_id INTEGER);
+   CREATE INDEX pending_status ON pending(status, created_at);`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -151,6 +169,9 @@ export async function saveItem(db: Db, input: ItemInput, id?: number) {
   const packBarcode = input.pack_size && input.pack_barcode ? cleanBarcode(input.pack_barcode) || null : null;
   if (!input.name.trim()) throw new Error('Please type the item name.');
   if (input.expiry && !validIsoDate(input.expiry)) throw new Error('The expiry date must look like 2026-12-31.');
+  const bq = input.bulk_qty ?? null, bp = input.bulk_price ?? null;
+  if ((bq === null) !== (bp === null)) throw new Error('For a bulk price, type both the quantity and the price.');
+  if (bq !== null && (bq <= 0 || bp! <= 0)) throw new Error('The bulk quantity and price must be more than zero.');
   if (barcode && barcode === packBarcode) throw new Error('Piece and pack barcodes must be different.');
   for (const code of [barcode, packBarcode]) {
     if (!code) continue;
@@ -159,9 +180,9 @@ export async function saveItem(db: Db, input: ItemInput, id?: number) {
   }
   const values: Param[] = [
     input.name.trim(), barcode, input.unit, input.price, input.cost, input.stock, input.low_at,
-    input.pack_size, input.pack_price, packBarcode, input.photo, input.thumb, input.expiry || null, input.fav ? 1 : 0,
+    input.pack_size, input.pack_price, packBarcode, input.photo, input.thumb, input.expiry || null, input.fav ? 1 : 0, bq, bp,
   ];
-  const cols = 'name,barcode,unit,price,cost,stock,low_at,pack_size,pack_price,pack_barcode,photo,thumb,expiry,fav'.split(',');
+  const cols = 'name,barcode,unit,price,cost,stock,low_at,pack_size,pack_price,pack_barcode,photo,thumb,expiry,fav,bulk_qty,bulk_price'.split(',');
   if (id) {
     const old = await db.getFirstAsync<{ price: number; cost: number }>('SELECT price, cost FROM items WHERE id = ?', [id]);
     if (old && (old.price !== input.price || old.cost !== input.cost)) {
@@ -186,16 +207,23 @@ export async function removeItem(db: Db, id: number) {
   );
 }
 
-export const unitPrice = (l: Pick<CartLine, 'item' | 'pack'> & { price?: number | null }) =>
-  l.price ?? (l.pack ? l.item.pack_price ?? 0 : l.item.price);
+export type PriceLine = { item: Item; pack: boolean; qty?: number; price?: number | null };
+/** True when the quantity reaches the item's bulk quantity and no one-time price was typed. */
+export const bulkApplies = (l: PriceLine) =>
+  !l.pack && l.price == null && !!l.item.bulk_qty && !!l.item.bulk_price && (l.qty ?? 0) >= l.item.bulk_qty;
+export const unitPrice = (l: PriceLine) =>
+  l.price ?? (l.pack ? l.item.pack_price ?? 0 : bulkApplies(l) ? l.item.bulk_price! : l.item.price);
 export const cartLineTotal = (l: CartLine) => l.amount ?? lineTotal(unitPrice(l), l.qty);
 export const stockUsed = (l: CartLine) => (l.pack ? l.qty * (l.item.pack_size ?? 1) : l.qty);
 
 export const lineLabel = (l: CartLine) =>
-  `${qtyText(l.qty)} ${l.pack ? 'pack' : l.item.unit === 'kg' ? 'kg' : 'pc'} ${l.item.name}`;
+  `${qtyText(l.qty)} ${unitWord(l.item.unit, l.pack)} ${l.item.name}`;
 
 /** Saves a cash sale, or a sale charged to a person's utang when `personId` is given. */
-export async function recordSale(db: Db, cart: CartLine[], cash: number, now = Date.now(), personId?: number) {
+export async function recordSale(
+  db: Db, cart: CartLine[], cash: number, now = Date.now(), personId?: number,
+  opts: { skipStock?: boolean; pendingId?: number } = {},
+) {
   if (!cart.length) throw new Error('The cart is empty.');
   const total = cart.reduce((s, l) => s + cartLineTotal(l), 0);
   if (!personId && cash < total) throw new Error('Cash is less than the total.');
@@ -210,6 +238,10 @@ export async function recordSale(db: Db, cart: CartLine[], cash: number, now = D
       [now, total, personId ? 0 : cash, personId ? 'utang' : 'cash', personId ?? null],
     );
     saleId = sale.lastInsertRowId;
+    if (opts.pendingId) {
+      const done = await tx.runAsync("UPDATE pending SET status = 'done', done_at = ?, sale_id = ? WHERE id = ? AND status = 'open'", [now, saleId, opts.pendingId]);
+      if (!done.changes) throw new Error('This pending order was already finished or cancelled.');
+    }
     for (const l of cart) {
       const used = stockUsed(l);
       await tx.runAsync(
@@ -218,7 +250,7 @@ export async function recordSale(db: Db, cart: CartLine[], cash: number, now = D
         [saleId, l.item.id, l.item.name, l.item.unit, l.pack ? 1 : 0, l.qty, unitPrice(l),
           lineTotal(l.item.cost, used), cartLineTotal(l), used],
       );
-      await tx.runAsync('UPDATE items SET stock = stock - ? WHERE id = ?', [used, l.item.id]);
+      if (!opts.skipStock) await tx.runAsync('UPDATE items SET stock = stock - ? WHERE id = ?', [used, l.item.id]);
       if (personId) {
         await tx.runAsync(
           'INSERT INTO debt_entries (person_id,created_at,description,amount,sale_id) VALUES (?,?,?,?,?)',
@@ -266,3 +298,5 @@ export async function salesBetween(db: Db, from: number, to: number) {
 export async function quickItems(db: Db) {
   return db.getAllAsync<Item>('SELECT * FROM items WHERE archived = 0 AND fav = 1 ORDER BY name COLLATE NOCASE', []);
 }
+
+export const getItem = (db: Db, id: number) => db.getFirstAsync<Item>('SELECT * FROM items WHERE id = ?', [id]);
