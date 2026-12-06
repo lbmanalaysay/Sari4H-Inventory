@@ -10,7 +10,7 @@ backup and restore, dark/light mode, text and button size.
    (Add file > Upload files, drag the folder contents, commit). Do NOT delete anything
    and do NOT change the secrets. The same signing key is used.
 2. Open the Actions tab and wait for the green check (about 10 to 15 minutes).
-3. Download the new APK and install it OVER the old app. Do not uninstall first:
+3. Open the Releases section (right side of the repository page), open the newest "tind4han-mock" release, download the .apk and install it OVER the old app. Do not uninstall first:
    your items, photos and sales stay.
 4. Open Settings > Back up now and keep the file somewhere safe (Google Drive, or send it to yourself).
    Do this every week. The app reminds you after 7 days.
