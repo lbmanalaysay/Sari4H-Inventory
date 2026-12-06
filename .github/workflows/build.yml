@@ -1,10 +1,10 @@
-name: Build APK
+name: Build APK and release
 on:
   push:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: build-apk
   cancel-in-progress: true
@@ -50,10 +50,28 @@ jobs:
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias=tindahan \
             -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
-      - name: Rename the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk "tindahan-$GITHUB_RUN_NUMBER.apk"
+      - name: Name the files after the version in app.json
+        run: |
+          VERSION=$(node -p 'require("./app.json").expo.version')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp android/app/build/outputs/apk/release/app-release.apk "tind4han-mock-v$VERSION.apk"
+          git archive --format=zip --prefix="tind4han-mock-v$VERSION/" -o "tind4han-mock-v$VERSION.zip" HEAD
       - uses: actions/upload-artifact@v7
         with:
           name: tindahan-apk
-          path: tindahan-*.apk
+          path: |
+            tind4han-mock-v*.apk
+            tind4han-mock-v*.zip
           if-no-files-found: error
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION"
+          FILES="tind4han-mock-v$VERSION.apk tind4han-mock-v$VERSION.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+          else
+            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --title "tind4han-mock $TAG" \
+              --notes "Tindahan $VERSION (build $GITHUB_RUN_NUMBER). Install the .apk over the old app. The .zip is the source code of this version."
+          fi
