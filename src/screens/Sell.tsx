@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { useApp, useDb } from '../app-context';
-import { bulkApplies, CartLine, cartLineTotal, findByBarcode, getItem, isMeasured, Item, quickItems, recordSale, searchItems, stockUsed, unitPrice, unitWord } from '../db';
+import { bulkApplies, CartLine, cartLineTotal, findByBarcode, getItem, gridItems, isMeasured, Item, recordSale, searchItems, stockUsed, unitPrice, unitWord, voidSale } from '../db';
 import { holdSale, pendingCount } from '../pending';
-import { lineTotal, moneyInput, parseMoney, parseQty, peso, qtyText } from '../format';
-import { getPerson, limitState, PersonSummary } from '../utang';
-import { Btn, Field, Page, Photo, Row, T, useDialog } from '../ui';
+import { report } from '../reports';
+import { matchRank } from '../search';
+import { lineTotal, moneyInput, parseMoney, parseQty, peso, periodRange, qtyText } from '../format';
+import { getPerson, limitState, listPersons, PersonSummary, totalOwed } from '../utang';
+import { Btn, Field, HelpButton, Page, Photo, Row, T, useDialog } from '../ui';
 import { LoadPage } from './Load';
 import { PersonPicker } from './PersonPicker';
 import { ItemForm } from './ItemForm';
@@ -37,6 +39,32 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
   const [loadOpen, setLoadOpen] = useState(false);
   const [hasSales, setHasSales] = useState(false);
   const [newName, setNewName] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [last, setLast] = useState<{ id: number; total: number } | null>(null); // the latest sale, for the Undo button
+  const [tick, setTick] = useState(0);
+  const [today, setToday] = useState<{ sales: number; profit: number; owed: number } | null>(null);
+  const bump = () => setTick((t) => t + 1);
+  useEffect(() => {
+    let current = true;
+    (async () => {
+      const [from, to] = periodRange('day', Date.now());
+      const r = await report(db, from, to);
+      const owed = totalOwed(await listPersons(db));
+      if (current) setToday({ sales: r.sales, profit: r.profit, owed });
+    })().catch(() => {});
+    return () => { current = false; };
+  }, [db, tick]);
+  useEffect(() => {
+    if (!last) return;
+    const t = setTimeout(() => setLast(null), 5 * 60000);
+    return () => clearTimeout(t);
+  }, [last]);
+  const undoLast = async () => {
+    if (!last) return;
+    if (!(await confirm('Undo the last sale?', `The ${peso(last.total)} sale is cancelled and the items go back to your stock.`, 'Undo sale'))) return;
+    try { await voidSale(db, last.id); setLast(null); bump(); notify('Sale undone', 'The items are back in your stock.'); }
+    catch (e) { notify('Could not undo', (e as Error).message); }
+  };
   const [pendingOpen, setPendingOpen] = useState(false);
   const [holding, setHolding] = useState(false);
   const [pendingN, setPendingN] = useState(0);
@@ -108,7 +136,8 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
         busy.current = false;
         return;
       }
-      await recordSale(db, cart, 0, Date.now(), person.id);
+      const saleId = await recordSale(db, cart, 0, Date.now(), person.id);
+      setLast({ id: saleId, total }); bump();
       setCart([]);
       setTarget(null);
       setHasSales(true);
@@ -127,6 +156,15 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
 
   const header = (
     <View style={{ gap: 10, paddingBottom: 10 }}>
+      {today ? (
+        <View accessibilityLabel="Today" style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8, backgroundColor: colors.card, borderRadius: 14, padding: 12 }}>
+          <T size={15}>Today sales <T size={17} bold>{peso(today.sales)}</T></T>
+          <T size={15}>Profit <T size={17} bold color={colors.go}>{peso(today.profit)}</T></T>
+          <T size={15}>Utang <T size={17} bold color={today.owed ? colors.danger : colors.text}>{peso(today.owed)}</T></T>
+          <HelpButton title="Selling" text="Scan an item or type its name, then tap CASH or UTANG. Tap Pictures to sell by tapping photos. Made a mistake? Tap Undo last sale for a few minutes after it." />
+        </View>
+      ) : null}
+      {last ? <Btn kind="danger" label={`Undo last sale (${peso(last.total)})`} onPress={undoLast} /> : null}
       {needBackup ? (
         <Pressable accessibilityRole="button" onPress={onOpenSettings}
           style={{ borderWidth: 3, borderColor: colors.warn, borderRadius: 14, padding: 12 }}>
@@ -141,10 +179,13 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
       ) : null}
       <Btn kind="accent" height={66} label="Scan barcode" onPress={() => setScanning(true)} />
       <Row>
-        <Btn flex label="Quick items" onPress={() => setQuick(true)} />
-        <Btn flex label="Load and GCash" onPress={() => setLoadOpen(true)} />
+        <Btn flex label="Pictures" onPress={() => setQuick(true)} />
+        <Btn flex label="Price check" onPress={() => setChecking(true)} />
       </Row>
-      <Btn label={pendingN ? `Pending orders (${pendingN})` : 'Pending orders'} onPress={() => setPendingOpen(true)} />
+      <Row>
+        <Btn flex label="Load and GCash" onPress={() => setLoadOpen(true)} />
+        <Btn flex label={pendingN ? `Pending (${pendingN})` : 'Pending'} onPress={() => setPendingOpen(true)} />
+      </Row>
       <Field label="Search item" value={search} onChangeText={setSearch} placeholder="Type item name" selectTextOnFocus={false} />
       {searching ? <Btn label="Close search" onPress={() => setSearch('')} /> : null}
     </View>
@@ -170,12 +211,19 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
               <T bold size={22}>{peso(cartLineTotal(r.line))}</T>
               {short(r.line) ? <T size={15} color={colors.warn}>More than the saved stock</T> : null}
             </View>
-            <T size={15} color={colors.link}>Change</T>
+            {r.line.item.unit === 'pc' && !r.line.pack && r.line.amount === null ? (
+              <View style={{ gap: 6 }}>
+                <View style={{ width: 56 }}><Btn height={50} label="+" onPress={() => setCart((old) => old.map((l, i) => (i === r.index ? { ...l, qty: l.qty + 1000 } : l)))} /></View>
+                <View style={{ width: 56 }}><Btn height={50} label="−" onPress={() => setCart((old) => (r.line.qty <= 1000 ? old.filter((_, i) => i !== r.index) : old.map((l, i) => (i === r.index ? { ...l, qty: l.qty - 1000 } : l))))} /></View>
+              </View>
+            ) : <T size={15} color={colors.link}>Change</T>}
           </Pressable>
         )} />
       {!searching && cart.length ? (
         <View style={{ padding: 16, gap: 10, backgroundColor: colors.bg }}>
           <T size={22}>Total <T size={34} bold>{peso(total)}</T></T>
+          <Btn label="Take out last item" onPress={() => setCart((old) => old.slice(0, -1))} />
+          <T size={14} color={colors.muted}>Tap an item above to change or remove it.</T>
           <Row>
             <Btn label="Clear" onPress={async () => { if (await confirm('Clear cart?', 'All items in the cart will be removed.', 'Clear')) setCart([]); }} />
             <Btn flex kind="go" height={64} label="CASH" onPress={() => setPaying(true)} />
@@ -204,6 +252,7 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
             notify('Saved as pending', settings.holdPending ? 'The items are set aside. Open Pending orders when the customer pays.' : 'Open Pending orders when the customer pays.');
           }} />
       ) : null}
+      {checking ? <PriceCheck onClose={() => setChecking(false)} /> : null}
       {quick ? <QuickPage cart={cart} onAdd={quickAdd} onWeigh={start} onClose={() => setQuick(false)} /> : null}
       {editing ? (
         <QtyPage editing={editing} onClose={() => setEditing(null)}
@@ -213,7 +262,8 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
       {paying ? (
         <Checkout total={total} onClose={() => setPaying(false)}
           onPay={async (cash) => {
-            await recordSale(db, cart, cash);
+            const saleId = await recordSale(db, cart, cash);
+            setLast({ id: saleId, total }); bump();
             setCart([]);
             setPaying(false);
             setHasSales(true);
@@ -226,20 +276,21 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
   );
 }
 
-/** Big picture buttons for the items marked as quick items. */
+/** Big picture buttons: pinned items first, then best sellers, then the rest. */
 function QuickPage({ cart, onAdd, onWeigh, onClose }: {
   cart: CartLine[]; onAdd(item: Item): void; onWeigh(item: Item): void; onClose(): void;
 }) {
   const db = useDb();
   const { colors, feedback } = useApp();
-  const [items, setItems] = useState<Item[] | null>(null);
-  useEffect(() => { quickItems(db).then(setItems); }, [db]);
+  const [all, setAll] = useState<Item[] | null>(null);
+  const [q, setQ] = useState('');
+  useEffect(() => { gridItems(db).then(setAll); }, [db]);
+  const items = all && (q.trim() ? all.filter((i) => matchRank(q, i.name) !== null) : all);
   const inCart = (i: Item) => cart.filter((l) => l.item.id === i.id && !l.pack).reduce((s, l) => s + l.qty, 0);
   return (
-    <Page title="Quick items" onClose={onClose} footer={<Btn kind="go" height={64} label={`Done (${cart.length} in cart)`} onPress={onClose} />}>
-      {items && !items.length ? (
-        <T color={colors.muted}>No quick items yet. In Items, open an item and turn on "Quick button on Sell screen".</T>
-      ) : null}
+    <Page title="Pictures" onClose={onClose} footer={<Btn kind="go" height={64} label={`Done (${cart.length} in cart)`} onPress={onClose} />}>
+      <Field label="Search" value={q} onChangeText={setQ} placeholder="Type item name" selectTextOnFocus={false} />
+      {items && !items.length ? <T color={colors.muted}>{all?.length ? 'No item found.' : 'No items yet. Add items in the Items tab.'}</T> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         {(items ?? []).map((i) => {
           const n = inCart(i);
@@ -345,6 +396,32 @@ function HoldPage({ total, hold, onSave, onClose }: { total: number; hold: boole
       <T size={40} bold>{peso(total)}</T>
       <Field label="Name or note (optional)" value={note} onChangeText={setNote} selectTextOnFocus={false} placeholder="Example: Aling Rosa, promo load" />
       <T>{hold ? 'The items are taken off your stock now, so they cannot be sold twice. If you cancel the order they come back.' : 'The items stay in your stock until the customer pays.'}</T>
+    </Page>
+  );
+}
+
+/** Scan to see the price, stock and photo, without selling anything. */
+function PriceCheck({ onClose }: { onClose(): void }) {
+  const db = useDb();
+  const { colors } = useApp();
+  const [scanning, setScanning] = useState(true);
+  const [found, setFound] = useState<{ item: Item; pack: boolean } | null | undefined>(undefined);
+  const [code, setCode] = useState('');
+  const onCode = async (c: string) => { setCode(c); setScanning(false); setFound((await findByBarcode(db, c)) ?? null); };
+  return (
+    <Page title="Price check" onClose={onClose}
+      footer={<><Btn kind="accent" height={64} label="Scan another" onPress={() => { setFound(undefined); setScanning(true); }} /><Btn height={56} label="Done" onPress={onClose} /></>}>
+      {found ? (
+        <View style={{ alignItems: 'center', gap: 8 }}>
+          <Photo name={found.item.photo} size={200} />
+          <T size={28} bold style={{ textAlign: 'center' }}>{found.item.name}</T>
+          <T size={48} bold color={colors.go}>{peso(unitPrice({ item: found.item, pack: found.pack, qty: 1000 }))}</T>
+          <T color={colors.muted}>{found.pack ? 'Price of the pack' : found.item.unit === 'pc' ? 'Each' : `Per ${found.item.unit}`}</T>
+          {found.item.bulk_qty && found.item.bulk_price ? <T>From {qtyText(found.item.bulk_qty)}: {peso(found.item.bulk_price)} each</T> : null}
+          <T>{qtyText(found.item.stock)} {unitWord(found.item.unit, false, true)} in stock</T>
+        </View>
+      ) : found === null ? <T size={22} bold color={colors.warn}>Not saved yet: {code}</T> : <T color={colors.muted}>Point the camera at a barcode.</T>}
+      {scanning ? <Scanner onCode={onCode} onClose={() => { setScanning(false); if (found === undefined) onClose(); }} /> : null}
     </Page>
   );
 }

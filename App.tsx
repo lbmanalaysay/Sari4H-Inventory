@@ -11,6 +11,7 @@ import { Utang } from './src/screens/Utang';
 import { PinProvider, usePin } from './src/pin-ui';
 import { Sell } from './src/screens/Sell';
 import { Settings } from './src/screens/Settings';
+import { Setup } from './src/screens/Setup';
 import { DialogProvider, T } from './src/ui';
 
 const TABS = ['Sell', 'Items', 'Utang', 'Reports', 'Settings'] as const;
@@ -34,6 +35,7 @@ function Shell() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
       <StatusBar style={settings.dark ? 'light' : 'dark'} />
+      <Setup />
       <View style={{ flex: 1 }}>
         {tab === 'Sell' ? <Sell cart={cart} setCart={setCart} target={target} setTarget={setTarget} onOpenSettings={() => setTab('Settings')} />
           : tab === 'Items' ? <Items />

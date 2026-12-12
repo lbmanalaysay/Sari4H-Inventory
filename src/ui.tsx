@@ -141,3 +141,21 @@ export function Card({ children, tone, onPress }: { children: React.ReactNode; t
 }
 
 export const PERIOD_OPTIONS: { key: Period; label: string }[] = [{ key: 'day', label: 'Day' }, { key: 'month', label: 'Month' }, { key: 'year', label: 'Year' }];
+
+/** A small "?" that explains the screen in two plain lines. */
+export function HelpButton({ title, text }: { title: string; text: string }) {
+  const { colors, size } = useApp();
+  const { notify } = useDialog();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Help: ${title}`} onPress={() => notify(title, text)}
+      style={{ width: size(44), height: size(44), borderRadius: size(22), borderWidth: 2, borderColor: colors.link, alignItems: 'center', justifyContent: 'center' }}>
+      <T bold color={colors.link}>?</T>
+    </Pressable>
+  );
+}
+export const TitleRow = ({ title, help }: { title: string; help: string }) => (
+  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+    <T size={30} bold>{title}</T>
+    <HelpButton title={title} text={help} />
+  </View>
+);

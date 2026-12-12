@@ -3,7 +3,7 @@ import { Db, SCHEMA_VERSION } from './db';
 
 // Parents come before the tables that point to them.
 export const TABLES = ['settings', 'items', 'persons', 'sales', 'sale_lines', 'debt_entries', 'payments',
-  'payment_allocations', 'wallets', 'load_tx', 'expenses', 'price_history', 'person_photos', 'pending'] as const;
+  'payment_allocations', 'wallets', 'load_tx', 'expenses', 'price_history', 'person_photos', 'pending', 'stock_log'] as const;
 const FORMAT = 'tindahan-backup';
 
 export interface BackupData {

@@ -13,7 +13,7 @@ import {
   addExpense, cancelExpense, Expense, expensesBetween, expiring, lowStock, report, reportCsv, Report, salesSeries, Series,
 } from '../reports';
 import { LineChart } from './LineChart';
-import { Btn, Card, Field, Page, PERIOD_OPTIONS, Row, Seg, T, useDialog } from '../ui';
+import { Btn, Card, Field, Page, PERIOD_OPTIONS, Row, Seg, T, useDialog, TitleRow } from '../ui';
 
 export function Reports() {
   const db = useDb();
@@ -53,7 +53,7 @@ export function Reports() {
   const today = isoDate(Date.now());
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <T size={30} bold>Reports</T>
+      <TitleRow title="Reports" help="Choose Day, Month or Year, then Earlier or Later. Tap Export report to share the numbers as a spreadsheet file. Item sales and the graph are here too." />
       <Seg options={PERIOD_OPTIONS} value={period} onChange={(k) => { setPeriod(k); setAnchor(Date.now()); }} />
       <Row>
         <Btn flex label="Earlier" onPress={() => setAnchor(shiftPeriod(period, anchor, -1))} />

@@ -36,7 +36,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: Give each build a higher version number
-        run: node -e 'const fs=require("fs");const a=require("./app.json");a.expo.android.versionCode=Number(process.env.GITHUB_RUN_NUMBER);fs.writeFileSync("app.json",JSON.stringify(a,null,2))'
+        run: node -e 'const fs=require("fs");const a=require("./app.json");a.expo.android.versionCode=1000+Number(process.env.GITHUB_RUN_NUMBER);fs.writeFileSync("app.json",JSON.stringify(a,null,2))'
       - name: Create the Android project
         run: npx expo prebuild --platform android --no-install
       - name: Build the APK
@@ -54,24 +54,24 @@ jobs:
         run: |
           VERSION=$(node -p 'require("./app.json").expo.version')
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          cp android/app/build/outputs/apk/release/app-release.apk "tind4han-mock-v$VERSION.apk"
-          git archive --format=zip --prefix="tind4han-mock-v$VERSION/" -o "tind4han-mock-v$VERSION.zip" HEAD
+          cp android/app/build/outputs/apk/release/app-release.apk "tindahan-v$VERSION.apk"
+          git archive --format=zip --prefix="tindahan-v$VERSION/" -o "tindahan-v$VERSION.zip" HEAD
       - uses: actions/upload-artifact@v7
         with:
           name: tindahan-apk
           path: |
-            tind4han-mock-v*.apk
-            tind4han-mock-v*.zip
+            tindahan-v*.apk
+            tindahan-v*.zip
           if-no-files-found: error
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$VERSION"
-          FILES="tind4han-mock-v$VERSION.apk tind4han-mock-v$VERSION.zip"
+          FILES="tindahan-v$VERSION.apk tindahan-v$VERSION.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $FILES --clobber
           else
-            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --title "tind4han-mock $TAG" \
-              --notes "Tindahan $VERSION (build $GITHUB_RUN_NUMBER). Install the .apk over the old app. The .zip is the source code of this version."
+            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --title "Tindahan $TAG" \
+              --notes "Tindahan $VERSION (build $GITHUB_RUN_NUMBER). Download the .apk and install it over the old app, never uninstall first. The .zip is the source code of this version."
           fi

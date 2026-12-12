@@ -5,7 +5,7 @@ import { daysSince, fmtDate, groupLabel, moneyInput, parseMoney, peso, Period } 
 import { usePin } from '../pin-ui';
 import { deletePhotos, pickPhoto } from '../photos';
 import { usePhotoTaker } from './PhotoTaker';
-import { Btn, Card, Field, Page, PERIOD_OPTIONS, Photo, Row, Seg, T, useDialog } from '../ui';
+import { Btn, Card, Field, Page, PERIOD_OPTIONS, Photo, Row, Seg, T, useDialog, TitleRow } from '../ui';
 import {
   addManualDebt, addPersonPhoto, cancelPayment, listPersonPhotos, PersonPhoto, removePersonPhoto, setPersonPhoto, DebtEntry, getPerson, isOverdue, limitState, listPersons, Payment, personHistory,
   PersonSummary, recordPayment, removePerson, savePerson, statementText, totalOwed, voidEntry,
@@ -43,7 +43,7 @@ export function Utang({ onAddItems }: { onAddItems(p: { id: number; name: string
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <T size={30} bold>Utang</T>
+      <TitleRow title="Utang" help="Tap a name to see what they owe, record a payment or add items. Payments cover the oldest items first. Paid people are greyed out as history." />
       <View style={{ backgroundColor: colors.card, borderRadius: 14, padding: 16 }}>
         <T>Total unpaid</T>
         <T size={46} bold color={colors.danger}>{peso(totalOwed(people))}</T>

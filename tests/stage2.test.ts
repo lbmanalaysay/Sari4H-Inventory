@@ -438,3 +438,34 @@ test('photos of a person, family and a payment survive backup and restore', asyn
   await removePersonPhoto(other, pid);
   assert.equal((await listPersonPhotos(other, id)).length, 0);
 });
+
+import { gridItems, stockHistory, undoStockChange } from '../src/db';
+import { matchRank } from '../src/search';
+test('forgiving search: parts of words, typos, and best sellers first', async () => {
+  assert.equal(matchRank('dine', 'Sardines'), 0);
+  assert.equal(matchRank('chi', 'Potato chips'), 0);
+  assert.equal(matchRank('sardinas', 'Sardines'), 1);
+  assert.equal(matchRank('potatu chips', 'Potato chips'), 1);
+  assert.equal(matchRank('xyz', 'Sardines'), null);
+  assert.equal(matchRank('ca', 'Sardines'), null);
+  const { db } = await withItems();
+  await saveItem(db, item({ name: 'Chippy', price: 800, cost: 600 }));
+  await saveItem(db, item({ name: 'Potato chips', price: 2000, cost: 1500 }));
+  assert.deepEqual((await searchItems(db, 'chi')).map((i) => i.name), ['Chippy', 'Potato chips']);
+  const pc = (await searchItems(db, 'Potato'))[0];
+  await recordSale(db, [line(pc, 1000)], 2000);
+  assert.deepEqual((await searchItems(db, 'chi')).map((i) => i.name), ['Potato chips', 'Chippy']); // sold recently: first
+  assert.equal((await searchItems(db, 'sardinas'))[0].name, 'Sardines');
+  assert.equal((await gridItems(db))[0].name, 'Potato chips');
+});
+
+test('stock changes are written down and can be undone', async () => {
+  const { db, sardines } = await withItems();
+  await saveItem(db, item({ name: 'Sardines', price: 2500, cost: 2000, stock: 48000 }), sardines.id);
+  const h = await stockHistory(db, sardines.id);
+  assert.equal(h.length, 1); assert.equal(h[0].delta, 24000); assert.equal(h[0].after, 48000);
+  await recordSale(db, [line((await searchItems(db, 'Sar'))[0], 1000)], 2500); // a sale after the change
+  assert.equal(await undoStockChange(db, sardines.id), 24000);
+  assert.equal((await db.getFirstAsync<any>('SELECT stock FROM items WHERE id = ?', [sardines.id]))!.stock, 23000);
+  assert.equal(await undoStockChange(db, sardines.id), null); // nothing left to undo
+});

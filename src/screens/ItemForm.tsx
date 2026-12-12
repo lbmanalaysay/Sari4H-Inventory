@@ -2,7 +2,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import React, { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useApp } from '../app-context';
-import { Db, Item, priceHistory, removeItem, saveItem, Unit } from '../db';
+import { Db, Item, priceHistory, removeItem, saveItem, stockHistory, undoStockChange, Unit } from '../db';
 import { addMonthsIso, fmtDate, moneyInput, peso, parseMoney, parseQty, qtyText, validIsoDate } from '../format';
 import { usePin } from '../pin-ui';
 import { deletePhotos } from '../photos';
@@ -41,7 +41,19 @@ export function ItemForm({ item, barcode, name, onClose, onSaved }: {
   const made = useRef<string[]>([]); // photo files created while this form is open
   const busy = useRef(false);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof priceHistory>>>([]);
+  const [stockLog, setStockLog] = useState<Awaited<ReturnType<typeof stockHistory>>>([]);
+  const [reload, setReload] = useState(0);
   useEffect(() => { if (item) priceHistory(db, item.id).then(setHistory).catch(() => {}); }, [db, item]);
+  useEffect(() => { if (item) stockHistory(db, item.id).then(setStockLog).catch(() => {}); }, [db, item, reload]);
+  const lastStock = stockLog.find((c) => !c.undone);
+  const undoStock = async () => {
+    if (!item || !lastStock) return;
+    if (!(await confirm('Undo this stock change?', `${lastStock.delta > 0 ? 'Takes off' : 'Puts back'} ${qtyText(Math.abs(lastStock.delta))}.`, 'Undo'))) return;
+    await undoStockChange(db, item.id);
+    const fresh = await db.getFirstAsync<{ stock: number }>('SELECT stock FROM items WHERE id = ?', [item.id]);
+    if (fresh) setF((o) => ({ ...o, stock: qtyText(fresh.stock) }));
+    setReload((n) => n + 1);
+  };
   const set = (key: keyof typeof initial) => (value: string) => setF((old) => ({ ...old, [key]: value }));
 
   const takePhoto = async (source: 'camera' | 'gallery') => {
@@ -169,6 +181,13 @@ export function ItemForm({ item, barcode, name, onClose, onSaved }: {
       {f.expiry ? <Btn label="No expiry date" onPress={() => set('expiry')('')} /> : null}
       <Btn kind={fav ? 'picked' : 'plain'} label={fav ? 'Quick button on Sell screen: Yes' : 'Quick button on Sell screen: No'} onPress={() => setFav(!fav)} />
       {item ? <Btn kind="danger" label="Delete item" onPress={remove} /> : null}
+      {stockLog.length ? (
+        <View style={{ gap: 4 }}>
+          <T bold>Stock changes</T>
+          {stockLog.map((c) => <T key={c.id} color={colors.muted} style={{ textDecorationLine: c.undone ? 'line-through' : 'none' }}>{fmtDate(c.changed_at)}: {c.delta > 0 ? '+' : '-'}{qtyText(Math.abs(c.delta))}, now {qtyText(c.after)}{c.undone ? ' (undone)' : ''}</T>)}
+          {lastStock ? <Btn label={`Undo last stock change (${lastStock.delta > 0 ? '+' : '-'}${qtyText(Math.abs(lastStock.delta))})`} onPress={undoStock} /> : null}
+        </View>
+      ) : null}
       {history.length ? (
         <View style={{ gap: 4 }}>
           <T bold>Price changes</T>

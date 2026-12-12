@@ -205,6 +205,7 @@ test('reports, expenses, export, then a PIN protects reports', async () => {
   expect(csv).toMatch(/Sardines/);
 
   await tab('Settings');
+  await press('Safety and backup (show)');
   await press('Set a PIN');
   await type('New PIN (4 to 6 numbers)', '4821');
   await type('Type it again', '4821');
@@ -219,6 +220,7 @@ test('reports, expenses, export, then a PIN protects reports', async () => {
   await screen.findByText('Item sales (1)');
   // forgetting the PIN: the recovery code removes it
   await tab('Settings');
+  await press('Safety and backup (show)');
   await pressOpen('Remove PIN');
   await screen.findByText('Remove the PIN?');
   { const all = await screen.findAllByText('Remove PIN'); await fireEvent.press(all[all.length - 1]); }
@@ -228,9 +230,11 @@ test('reports, expenses, export, then a PIN protects reports', async () => {
 
 test('settings: sizes and the rules are saved', async () => {
   await render(<App />);
+  await press('Start');
   await tab('Settings');
   await press('Bigger', 0);
   await screen.findByText('Text size: 3 of 5');
+  await press('Money rules and reminders (show)');
   await type('Extra charge on every e-load (pesos)', '2');
   await type('GCash fee (pesos) ...', '10');
   await press('Save these');
@@ -293,7 +297,7 @@ test('pending order holds stock, then is paid in cash', async () => {
   await pressOpen('Save as pending');
   await screen.findByText('Saved as pending'); await ok();
   expect((await db.getFirstAsync('SELECT stock AS n FROM items', [])).n).toBe(24000 - 6000);
-  await press('Pending orders (1)');
+  await press('Pending (1)');
   await screen.findByText(/Aling Rosa/);
   await press('Paid in cash');
   await press('Exact amount');
@@ -355,7 +359,9 @@ test('reports: line graph for a month', async () => {
 
 test('settings: percent, minimum margin and the pending switch are saved', async () => {
   await render(<App />);
+  await press('Start');
   await tab('Settings');
+  await press('Money rules and reminders (show)');
   await type('Extra percent on e-load (%)', '5');
   await type('Small amounts: up to (pesos)', '100');
   await type('... earn at least (pesos)', '25');
@@ -365,4 +371,84 @@ test('settings: percent, minimum margin and the pending switch are saved', async
   await screen.findByText('Pending orders hold the stock: No');
   const row = await db.getFirstAsync("SELECT value AS v FROM settings WHERE key='app'", []);
   expect(JSON.parse(row.v)).toMatchObject({ loadPct: 500, minBelow: 10000, minMargin: 2500, holdPending: false });
+});
+
+test('first start: welcome screen once; stores that already have items skip it', async () => {
+  await render(<App />);
+  await screen.findByText('Welcome');
+  await press('Bigger', 0);
+  await press('Start');
+  await waitFor(() => expect(screen.queryByText('Welcome')).toBeNull());
+  const row = await db.getFirstAsync("SELECT value AS v FROM settings WHERE key='app'", []);
+  expect(JSON.parse(row.v)).toMatchObject({ setupDone: true, textStep: 2 });
+});
+
+test('undo last sale puts the stock back; the today strip follows', async () => {
+  await render(<App />);
+  await migrate(db);
+  await saveItem(db, item());
+  await press('Start');
+  await tab('Items'); await tab('Sell');
+  await type('Search item', 'Sar'); await press('Sardines'); await press('Add to cart');
+  await press('CASH'); await press('Exact amount'); await pressOpen('Finish sale');
+  await screen.findByText('Sale saved'); await ok();
+  await screen.findByText(/Undo last sale \(₱25/);
+  await waitFor(async () => expect((await db.getFirstAsync('SELECT stock AS n FROM items', [])).n).toBe(23000));
+  await pressOpen(/Undo last sale/);
+  await screen.findByText('Undo the last sale?');
+  await press('Undo sale');
+  await screen.findByText('Sale undone'); await ok();
+  expect((await db.getFirstAsync('SELECT stock AS n FROM items', [])).n).toBe(24000);
+});
+
+test('forgiving search and picture grid with search', async () => {
+  await render(<App />);
+  await migrate(db);
+  await saveItem(db, item({ name: 'Potato chips' }));
+  await saveItem(db, item({ name: 'Sardines' }));
+  await press('Start');
+  await tab('Items'); await tab('Sell');
+  await type('Search item', 'sardinas');
+  await screen.findByText('Sardines');
+  expect(screen.queryByText('Potato chips')).toBeNull();
+  await type('Search item', 'chi');
+  await screen.findByText('Potato chips');
+  await type('Search item', '');
+  await press('Pictures');
+  await screen.findByText('Done (0 in cart)');
+  await type('Search', 'dine');
+  await waitFor(() => expect(screen.queryByText('Potato chips')).toBeNull());
+});
+
+test('cart: plus, minus and take out the last item', async () => {
+  await render(<App />);
+  await migrate(db);
+  await saveItem(db, item());
+  await press('Start');
+  await tab('Items'); await tab('Sell');
+  await type('Search item', 'Sar'); await press('Sardines'); await press('Add to cart');
+  await press('+');
+  await screen.findByText(/2 pc × ₱25/);
+  await press('−');
+  await screen.findByText(/1 pc × ₱25/);
+  await press('Take out last item');
+  await screen.findByText('The cart is empty. Scan or search an item.');
+});
+
+test('stock mistakes can be undone from the item', async () => {
+  await render(<App />);
+  await migrate(db);
+  await saveItem(db, item());
+  await press('Start');
+  await tab('Items');
+  await press('Sardines');
+  await press('+10');
+  await pressOpen('Save item');
+  await waitFor(async () => expect(await count('SELECT COUNT(*) AS n FROM stock_log')).toBe(1));
+  await press('Sardines');
+  await screen.findByText('Stock changes');
+  await pressOpen(/Undo last stock change/);
+  await screen.findByText('Undo this stock change?');
+  await press('Undo');
+  await waitFor(async () => expect((await db.getFirstAsync('SELECT stock AS n FROM items', [])).n).toBe(24000));
 });

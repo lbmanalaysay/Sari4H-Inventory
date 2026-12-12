@@ -6,7 +6,7 @@ import { fmtDate, moneyInput, parseMoney } from '../format';
 import { clearPin, loadPin, makePin, savePin, validPin } from '../pin';
 import { usePin } from '../pin-ui';
 import { photoStorage } from '../photos';
-import { Btn, Field, Page, Row, T, useDialog } from '../ui';
+import { Btn, Field, Page, Row, T, useDialog, TitleRow } from '../ui';
 
 export function Settings() {
   const db = useDb();
@@ -94,8 +94,9 @@ export function Settings() {
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
-      <T size={30} bold>Settings</T>
+      <TitleRow title="Settings" help="Make text and buttons bigger here. Tap a group to open it. Please back up every week: it saves all your records and photos in one file." />
 
+      <Group title="Looks and sound" open>
       <T size={22} bold>Look</T>
       <Row>
         <Btn flex kind={s.dark ? 'picked' : 'plain'} label="Dark" onPress={() => update({ dark: true })} />
@@ -110,6 +111,8 @@ export function Settings() {
       <Btn label={`Vibration: ${s.vibrate ? 'On' : 'Off'}`} onPress={() => update({ vibrate: !s.vibrate })} />
       <Btn label="Test sound and vibration" onPress={feedback} />
 
+      </Group>
+      <Group title="Money rules and reminders">
       <T size={22} bold style={{ marginTop: 10 }}>Load, GCash and reminders</T>
       <Field label="Extra charge on every e-load (pesos)" value={rules.markup} onChangeText={setR('markup')} keyboardType="decimal-pad" />
       <Field label="GCash fee (pesos) ..." value={rules.fee} onChangeText={setR('fee')} keyboardType="decimal-pad" />
@@ -127,6 +130,8 @@ export function Settings() {
       <Btn kind={s.holdPending ? 'picked' : 'plain'} label={s.holdPending ? 'Pending orders hold the stock: Yes' : 'Pending orders hold the stock: No'} onPress={() => update({ holdPending: !s.holdPending })} />
       <T size={15} color={colors.muted}>Yes: items set aside are taken off the stock until paid or cancelled.</T>
 
+      </Group>
+      <Group title="Safety and backup">
       <T size={22} bold style={{ marginTop: 10 }}>PIN</T>
       <T color={colors.muted}>A PIN is asked before opening Reports, cancelling sales, payments or load, deleting items, and restoring a backup.</T>
       {hasPin ? (
@@ -149,6 +154,7 @@ export function Settings() {
       <Btn label="Refresh" onPress={() => setStorage(photoStorage())} />
       {pinPage ? <PinPage onClose={() => setPinPage(false)} /> : null}
       <View style={{ height: 20 }} />
+      </Group>
     </ScrollView>
   );
 }
@@ -180,5 +186,16 @@ function PinPage({ onClose }: { onClose(): void }) {
       <Field label="New PIN (4 to 6 numbers)" value={pin} onChangeText={(t) => setPin(t.replace(/\D/g, ''))} keyboardType="number-pad" secureTextEntry maxLength={6} />
       <Field label="Type it again" value={again} onChangeText={(t) => setAgain(t.replace(/\D/g, ''))} keyboardType="number-pad" secureTextEntry maxLength={6} />
     </Page>
+  );
+}
+
+/** A closed-by-default group, so the settings list stays short. */
+function Group({ title, open: start = false, children }: { title: string; open?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(start);
+  return (
+    <View style={{ gap: 12 }}>
+      <Btn kind={open ? 'picked' : 'plain'} height={60} label={`${title} (${open ? 'hide' : 'show'})`} onPress={() => setOpen(!open)} />
+      {open ? children : null}
+    </View>
   );
 }

@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { FlatList, View } from 'react-native';
 import { useApp } from '../app-context';
 import { Db, findByBarcode, Item, searchItems } from '../db';
-import { Btn, Field, Row, T } from '../ui';
+import { Btn, Field, Row, T, TitleRow } from '../ui';
 import { ItemForm } from './ItemForm';
 import { ItemRow } from './ItemRow';
 import { Scanner } from './Scanner';
@@ -29,6 +29,7 @@ export function Items() {
 
   return (
     <View style={{ flex: 1, padding: 16, gap: 10 }}>
+      <TitleRow title="Items" help="Scan or add every item once, with its price and a photo. Tap an item to change its price or stock. Mistakes in stock can be undone inside the item." />
       <Row>
         <Btn flex kind="accent" height={64} label="Scan item" onPress={() => setScanning(true)} />
         <Btn flex height={64} label="Add without barcode" onPress={() => setForm({})} />

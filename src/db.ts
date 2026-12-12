@@ -1,3 +1,4 @@
+import { matchRank } from './search';
 import { cleanBarcode, lineTotal, qtyText, validIsoDate } from './format';
 
 type Param = string | number | null;
@@ -125,6 +126,10 @@ export const MIGRATIONS = [
      number TEXT, payload TEXT NOT NULL, total INTEGER NOT NULL, hold INTEGER NOT NULL DEFAULT 1,
      status TEXT NOT NULL DEFAULT 'open', done_at INTEGER, sale_id INTEGER);
    CREATE INDEX pending_status ON pending(status, created_at);`,
+  // v1.0.0: every manual stock change is written down, so a wrong entry can be undone in one tap.
+  `CREATE TABLE stock_log (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, changed_at INTEGER NOT NULL,
+     delta INTEGER NOT NULL, after INTEGER NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+   CREATE INDEX stock_log_item ON stock_log(item_id, id);`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -139,15 +144,34 @@ export async function migrate(db: Db) {
   }
 }
 
-export function searchItems(db: Db, text: string) {
+/** How many times each item was sold in the last 30 days, so favourites come first. */
+export async function popularity(db: Db, now = Date.now()) {
+  const rows = await db.getAllAsync<{ id: number; n: number }>(
+    `SELECT l.item_id AS id, COUNT(*) AS n FROM sale_lines l JOIN sales s ON s.id = l.sale_id
+     WHERE s.voided_at IS NULL AND s.created_at >= ? GROUP BY l.item_id`, [now - 30 * 86400000]);
+  return new Map(rows.map((r) => [r.id, r.n]));
+}
+
+export async function searchItems(db: Db, text: string) {
   const q = text.trim();
-  if (!q) return db.getAllAsync<Item>('SELECT * FROM items WHERE archived = 0 ORDER BY name COLLATE NOCASE', []);
-  const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
-  return db.getAllAsync<Item>(
-    `SELECT * FROM items WHERE archived = 0 AND (name LIKE ? ESCAPE '\\' OR barcode = ? OR pack_barcode = ?)
-     ORDER BY name COLLATE NOCASE`,
-    [like, cleanBarcode(q), cleanBarcode(q)],
-  );
+  const all = await db.getAllAsync<Item>('SELECT * FROM items WHERE archived = 0 ORDER BY name COLLATE NOCASE', []);
+  if (!q) return all;
+  const pop = await popularity(db);
+  const code = cleanBarcode(q);
+  const ranked: { item: Item; rank: number }[] = [];
+  for (const item of all) {
+    const rank = item.barcode === code || item.pack_barcode === code ? -1 : matchRank(q, item.name);
+    if (rank !== null) ranked.push({ item, rank });
+  }
+  ranked.sort((a, b) => a.rank - b.rank || (pop.get(b.item.id) ?? 0) - (pop.get(a.item.id) ?? 0)); // stable: names stay A to Z
+  return ranked.map((r) => r.item);
+}
+
+/** For the picture grid: pinned items, then best sellers, then the rest A to Z. */
+export async function gridItems(db: Db) {
+  const all = await db.getAllAsync<Item>('SELECT * FROM items WHERE archived = 0 ORDER BY name COLLATE NOCASE', []);
+  const pop = await popularity(db);
+  return all.sort((a, b) => b.fav - a.fav || (pop.get(b.id) ?? 0) - (pop.get(a.id) ?? 0));
 }
 
 export async function findByBarcode(db: Db, code: string) {
@@ -184,7 +208,10 @@ export async function saveItem(db: Db, input: ItemInput, id?: number) {
   ];
   const cols = 'name,barcode,unit,price,cost,stock,low_at,pack_size,pack_price,pack_barcode,photo,thumb,expiry,fav,bulk_qty,bulk_price'.split(',');
   if (id) {
-    const old = await db.getFirstAsync<{ price: number; cost: number }>('SELECT price, cost FROM items WHERE id = ?', [id]);
+    const old = await db.getFirstAsync<{ price: number; cost: number; stock: number }>('SELECT price, cost, stock FROM items WHERE id = ?', [id]);
+    if (old && old.stock !== input.stock) {
+      await db.runAsync('INSERT INTO stock_log (item_id,changed_at,delta,after) VALUES (?,?,?,?)', [id, Date.now(), input.stock - old.stock, input.stock]);
+    }
     if (old && (old.price !== input.price || old.cost !== input.cost)) {
       await db.runAsync('INSERT INTO price_history (item_id,changed_at,old_price,new_price,old_cost,new_cost) VALUES (?,?,?,?,?,?)',
         [id, Date.now(), old.price, input.price, old.cost, input.cost]);
@@ -300,3 +327,20 @@ export async function quickItems(db: Db) {
 }
 
 export const getItem = (db: Db, id: number) => db.getFirstAsync<Item>('SELECT * FROM items WHERE id = ?', [id]);
+
+export interface StockChange { id: number; changed_at: number; delta: number; after: number; undone: number }
+export const stockHistory = (db: Db, itemId: number, limit = 5) =>
+  db.getAllAsync<StockChange>('SELECT id,changed_at,delta,after,undone FROM stock_log WHERE item_id = ? ORDER BY id DESC LIMIT ?', [itemId, limit]);
+
+/** Takes back the latest stock change that is not yet undone. Sales made since then stay counted. Returns the amount taken back. */
+export async function undoStockChange(db: Db, itemId: number) {
+  let delta: number | null = null;
+  await db.withExclusiveTransactionAsync(async (tx) => {
+    const last = (await tx.getFirstAsync('SELECT id, delta FROM stock_log WHERE item_id = ? AND undone = 0 ORDER BY id DESC LIMIT 1', [itemId])) as { id: number; delta: number } | null;
+    if (!last) return;
+    await tx.runAsync('UPDATE items SET stock = stock - ? WHERE id = ?', [last.delta, itemId]);
+    await tx.runAsync('UPDATE stock_log SET undone = 1 WHERE id = ?', [last.id]);
+    delta = last.delta;
+  });
+  return delta as number | null;
+}
