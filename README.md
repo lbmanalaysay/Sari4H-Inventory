@@ -3,13 +3,30 @@
 A free inventory and selling app for an independent sari-sari store, made to be easy for older people.
 Big text, big buttons, dark or light, and everything stays on your own phone. No account, no ads, no internet needed.
 
-Version 1.0.0 | Android 7 or newer
+Version 1.1.0 | Android 7 or newer
+
+## A look at the app
+
+_Screenshots are from the real app code running with sample items._
+
+<table><tr><td align="center" width="33%"><img src="docs/screenshots/01-sell.png" width="230" alt="Sell: scan or type"><br><sub>Sell: scan or type</sub></td><td align="center" width="33%"><img src="docs/screenshots/02-search.png" width="230" alt="Forgiving search"><br><sub>Forgiving search</sub></td><td align="center" width="33%"><img src="docs/screenshots/05-cart.png" width="230" alt="Cart with +/−"><br><sub>Cart with +/−</sub></td></tr></table>
+
+<table><tr><td align="center" width="33%"><img src="docs/screenshots/06-cash-change.png" width="230" alt="Cash and change"><br><sub>Cash and change</sub></td><td align="center" width="33%"><img src="docs/screenshots/07-pictures.png" width="230" alt="Pictures grid"><br><sub>Pictures grid</sub></td><td align="center" width="33%"><img src="docs/screenshots/09-pending.png" width="230" alt="Pending orders"><br><sub>Pending orders</sub></td></tr></table>
+
+<table><tr><td align="center" width="33%"><img src="docs/screenshots/10-load-budget.png" width="230" alt="E-load with margin"><br><sub>E-load with margin</sub></td><td align="center" width="33%"><img src="docs/screenshots/13-utang.png" width="230" alt="Utang list"><br><sub>Utang list</sub></td><td align="center" width="33%"><img src="docs/screenshots/16-reports-graph.png" width="230" alt="Reports graph"><br><sub>Reports graph</sub></td></tr></table>
+
+<table><tr><td align="center" width="33%"><img src="docs/screenshots/11-items.png" width="230" alt="Items"><br><sub>Items</sub></td><td align="center" width="33%"><img src="docs/screenshots/12-crop.png" width="230" alt="Easy photo crop"><br><sub>Easy photo crop</sub></td><td align="center" width="33%"><img src="docs/screenshots/17-settings-light.png" width="230" alt="Settings"><br><sub>Settings</sub></td></tr></table>
+
+<table><tr><td align="center" width="33%"><img src="docs/screenshots/18-add-stock.png" width="230" alt="Add stock"><br><sub>Add stock</sub></td><td align="center" width="33%"><img src="docs/screenshots/19-buy-list.png" width="230" alt="Buy list"><br><sub>Buy list</sub></td><td align="center" width="33%"><img src="docs/screenshots/21-stock-bought.png" width="230" alt="Stock bought report"><br><sub>Stock bought report</sub></td></tr></table>
+
+<table><tr><td align="center" width="33%"><img src="docs/screenshots/20-change-prices.png" width="230" alt="Change many prices"><br><sub>Change many prices</sub></td><td align="center" width="33%"><img src="docs/screenshots/22-cash-count.png" width="230" alt="Count the cash"><br><sub>Count the cash</sub></td><td align="center" width="33%"><img src="docs/screenshots/24-keep-it.png" width="230" alt="Safe cancel: Keep it"><br><sub>Safe cancel: Keep it</sub></td></tr></table>
 
 ## The most useful parts
 - **Sell in two taps.** Scan a barcode or tap a photo, then tap CASH. Change (sukli) is shown in giant numbers.
 - **Utang that pays the oldest first.** Partial or full payments, add new items to an old utang, history by day, month or year, and paid items greyed out.
 - **Undo almost anything.** Undo last sale, take out the last cart item, undo a wrong stock entry, cancel a payment or a load.
 - **Pending orders.** Set an order or an e-load aside, keep the stock held, and finish it when the customer pays.
+- **Stock buying that tracks itself.** Add stock with what you paid. Reports show what you spent. If the cost goes up, the app offers a higher price.
 - **Easy for older eyes.** Text and buttons resize, dark mode is the default, and a "?" on every screen explains it in two lines.
 
 ## What makes it different
@@ -31,7 +48,11 @@ Version 1.0.0 | Android 7 or newer
 - Barcode (and pack barcode), photo, price, cost, stock, low-stock level, expiry date.
 - Add an item right from the search when nothing was found.
 - Price history, stock history, and undo of the last stock change.
-- Low-stock and expiring-soon lists in Reports.
+- Low-stock and expiring-soon lists in Reports, shown as clean tables.
+- **Add stock** with how many arrived and the cost of one (or the total paid). The cost updates, and the app offers to raise the price when the cost went up.
+- **Buy list**: the low-stock items with how many to buy. Share it as text, and tick items as they arrive.
+- **Change many prices** at once (+ pesos, + percent, or one price) with a preview and one-tap undo.
+- **Recently deleted** items stay for 30 days and can be restored.
 
 **Utang**
 - People with phone, photo, extra photos (family or representatives) and an optional limit.
@@ -47,9 +68,12 @@ Version 1.0.0 | Android 7 or newer
 **Reports and money**
 - Sales, profit, load fees, expenses, utang payments and net, by day, month or year. Line graph for a month or a year.
 - Expenses list. Export reports as a spreadsheet (CSV) file.
+- **Stock bought** report by day, month or year, plus **Spent on stock** and **Stock worth now** on the Reports page.
+- **Count the cash** at the end of the day: the app shows what the drawer should have and tells you if you are over or short.
 
 **Safety**
-- Optional PIN for opening Reports and for deleting or cancelling records, with a recovery code.
+- Optional PIN for opening Reports and for deleting or cancelling records, with a recovery code. Today's sales cancel without the PIN, older ones ask for it.
+- Cancel buttons are hidden behind **More**, and the big button always says **Keep it**.
 - Backup and restore everything, with weekly reminders. Works on a new phone too.
 
 ## Step by step: the features that need a guide
@@ -63,9 +87,35 @@ Version 1.0.0 | Android 7 or newer
 ### Sell something
 1. On **Sell**, scan the barcode, type part of the name, or tap **Pictures** and tap the photo.
 2. Pieces are added right away. For kilo or liter items, type the amount or tap a quick button.
-3. Customer changed their mind? Tap **−** on the line, or **Take out last item**, or tap the line and **Remove from cart**.
+3. Customer changed their mind? Tap **−** on the line, or **Take out last**, or tap the line and **Remove from cart**.
 4. Tap **CASH**, tap the bill the customer gave (or **Exact amount**), and tap **Finish sale**.
 5. Wrong sale? Tap **Undo last sale** at the top within 5 minutes.
+
+### Add stock when a delivery arrives
+1. Open **Items** > **Add stock**.
+2. Search or scan each item that arrived and tap it to add it to the list.
+3. Type how many arrived. Then type **Cost of one**, or **Or total paid** if you only know the total. Leave both empty to keep the old cost.
+4. Tap **Save**. If the cost went up, the app asks: **Raise to ₱..** or **Keep ₱..**. In Settings you can switch on "Raise the price by itself".
+5. Wrong entry? Reports > **Stock bought** > **More** > **Cancel this purchase**.
+
+### Make a buy list
+1. Open **Items** > **Buy list**. It lists everything that is low.
+2. Change the number to buy if needed. **Share this list** sends it as text through Messenger, Viber or SMS.
+3. When things arrive, tap **Not yet** to turn it to **Arrived**, then **Add the ticked items to stock**.
+
+### Change many prices
+1. Open **Items**, scroll to the bottom, tap **Change many prices**.
+2. Choose the items: search, or leave it empty for all. Tap an item to untick it.
+3. Choose **+ / − pesos**, **+ / − %** or **One price** and type the number. Use a minus to lower prices.
+4. Check the table of old and new prices, then tap **Change prices**. **Undo the last change** is at the bottom of the same page.
+
+### Count the cash at the end of the day
+1. Reports > **Count the cash (end of day)**.
+2. Type the cash you started with. The app shows cash sales, utang payments, load and GCash cash, and expenses, and tells you what the drawer should have.
+3. Type what you counted. It says **Exact**, **Over by** or **Short by**. Tap **Save this count**. Tomorrow's starting cash is filled in for you.
+
+### Bring back a deleted item
+Items > scroll to the bottom > **Recently deleted** > **Restore**. It shows only when something was deleted in the last 30 days.
 
 ### Put a sale on utang and receive a payment
 1. Fill the cart, tap **UTANG**, pick the person (or add a new one).
@@ -74,15 +124,15 @@ Version 1.0.0 | Android 7 or newer
 3. A person adds more later? Tap **Add items** on their page and sell as usual.
 
 ### Set an order aside (pending)
-1. Fill the cart, tap **PENDING (not paid yet)**, type a name or note, and save.
+1. Fill the cart, tap **Pending**, type a name or note, and save.
 2. When the customer pays, open **Pending**, tap **Paid in cash** (or **Put on utang**).
-3. For a prepaid e-load: in **Load and GCash** fill the number and amount, tap **Save as pending**, and later **Paid, loaded**.
+3. For a prepaid e-load: in **Load, GCash** fill the number and amount, tap **Save as pending**, and later **Paid, loaded**.
 4. In **Settings** > **Money rules and reminders** you can choose whether pending orders hold the stock.
 
 ### E-load and GCash with automatic margin
 1. **Settings** > **Money rules and reminders**: type the extra percent for e-load and for GCash.
 2. Also type "Small amounts: up to" and "earn at least". Example: up to ₱100 earn at least ₱25.
-3. In **Load and GCash** type the number and the amount, and the app shows what to collect.
+3. In **Load, GCash** type the number and the amount, and the app shows what to collect.
 4. If the customer only has a set amount, type it in **Or: the customer only has** and the app finds the amount to load.
 5. For GCash, add the reference number or a screenshot of the receipt before saving.
 

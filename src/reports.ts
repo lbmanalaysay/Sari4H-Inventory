@@ -12,6 +12,7 @@ export interface Report {
   loadFees: number;
   loadCount: number;
   expenses: number;
+  spent: number;
   net: number;
   items: SoldRow[];
   zeroCostSold: boolean;
@@ -30,12 +31,13 @@ export async function report(db: Db, from: number, to: number): Promise<Report> 
   const loadFees = await one('SELECT SUM(fee) AS v FROM load_tx WHERE voided_at IS NULL AND created_at >= ? AND created_at < ?');
   const loadCount = await one('SELECT COUNT(*) AS v FROM load_tx WHERE voided_at IS NULL AND created_at >= ? AND created_at < ?');
   const expenses = await one('SELECT SUM(amount) AS v FROM expenses WHERE voided_at IS NULL AND created_at >= ? AND created_at < ?');
+  const spent = await one('SELECT SUM(total) AS v FROM purchases WHERE voided_at IS NULL AND created_at >= ? AND created_at < ?');
   const items = await db.getAllAsync<SoldRow>(
     `SELECT MAX(l.name) AS name, l.unit AS unit, l.pack AS pack, SUM(l.qty) AS qty, SUM(l.total) AS total
      FROM sale_lines l JOIN sales s ON s.id = l.sale_id
      WHERE s.voided_at IS NULL AND s.created_at >= ? AND s.created_at < ?
      GROUP BY l.item_id, l.pack ORDER BY total DESC`, [from, to]);
-  return { sales, salesCount, onUtang, profit, payments, loadFees, loadCount, expenses, net: profit + loadFees - expenses, items, zeroCostSold: zero > 0 };
+  return { sales, salesCount, onUtang, profit, payments, loadFees, loadCount, expenses, spent, net: profit + loadFees - expenses, items, zeroCostSold: zero > 0 };
 }
 
 export const lowStock = (db: Db) =>
@@ -69,6 +71,7 @@ export async function reportCsv(db: Db, period: Period, anchor: number, from: nu
     csvRow(['Item profit', money(r.profit)]),
     csvRow(['Load and GCash fees', money(r.loadFees)]),
     csvRow(['Expenses', money(r.expenses)]),
+    csvRow(['Spent on stock', money(r.spent)]),
     csvRow(['Net profit', money(r.net)]),
     csvRow(['Utang payments received', money(r.payments)]),
     '',

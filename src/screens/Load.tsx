@@ -132,7 +132,7 @@ export function LoadPage({ onClose }: { onClose(): void }) {
 
   const cancel = async (t: LoadTx) => {
     if (!(await requirePin())) return;
-    if (!(await confirm('Cancel this?', `${KIND_LABEL[t.kind]} ${peso(t.amount)} will be removed and the wallet balance restored.`, 'Cancel it'))) return;
+    if (!(await confirm('Cancel this?', `${KIND_LABEL[t.kind]} ${peso(t.amount)} will be removed and the wallet balance restored.`, 'Yes, cancel it', 'Keep it'))) return;
     try { await voidLoad(db, t.id); await reload(); } catch (e) { notify('Not cancelled', (e as Error).message); }
   };
 

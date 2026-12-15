@@ -22,7 +22,7 @@ export function PendingPage({ onClose, onChanged }: { onClose(): void; onChanged
   useEffect(() => { reload(); }, [reload]);
 
   const cancel = async (r: PendingRow) => {
-    if (!(await confirm('Cancel this order?', r.kind === 'sale' && r.hold ? 'The items go back to your stock.' : 'It will be removed from the pending list.', 'Cancel order'))) return;
+    if (!(await confirm('Cancel this order?', r.kind === 'sale' && r.hold ? 'The items go back to your stock.' : 'It will be removed from the pending list.', 'Yes, cancel order', 'Keep it'))) return;
     await cancelPending(db, r.id);
     await reload();
   };

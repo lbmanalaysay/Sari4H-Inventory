@@ -34,6 +34,7 @@ export interface ItemInput {
 }
 export interface Item extends ItemInput {
   id: number;
+  deleted_at?: number | null;
 }
 export interface CartLine {
   item: Item;
@@ -130,6 +131,18 @@ export const MIGRATIONS = [
   `CREATE TABLE stock_log (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, changed_at INTEGER NOT NULL,
      delta INTEGER NOT NULL, after INTEGER NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
    CREATE INDEX stock_log_item ON stock_log(item_id, id);`,
+  // v1.1.0: stock purchases, recently deleted items, mass price changes, end-of-day cash count.
+  `ALTER TABLE items ADD COLUMN deleted_at INTEGER;
+   ALTER TABLE items ADD COLUMN del_barcode TEXT;
+   ALTER TABLE items ADD COLUMN del_pack_barcode TEXT;
+   CREATE TABLE purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, item_id INTEGER NOT NULL,
+     name TEXT NOT NULL, unit TEXT NOT NULL, qty INTEGER NOT NULL, cost_each INTEGER NOT NULL, total INTEGER NOT NULL,
+     log_id INTEGER, voided_at INTEGER);
+   CREATE INDEX purchases_date ON purchases(created_at);
+   CREATE TABLE mass_price (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, note TEXT,
+     payload TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+   CREATE TABLE cash_count (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, start_cash INTEGER NOT NULL,
+     counted INTEGER NOT NULL, expected INTEGER NOT NULL);`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -226,12 +239,38 @@ export async function saveItem(db: Db, input: ItemInput, id?: number) {
   return r.lastInsertRowId;
 }
 
-/** Items are hidden, not erased, so old sales stay intact. Their barcodes become free again. */
-export async function removeItem(db: Db, id: number) {
+/** Items are hidden, not erased, so old sales stay intact and the item can come back for 30 days. */
+export async function removeItem(db: Db, id: number, now = Date.now()) {
   await db.runAsync(
-    'UPDATE items SET archived = 1, fav = 0, barcode = NULL, pack_barcode = NULL, photo = NULL, thumb = NULL WHERE id = ?',
-    [id],
+    `UPDATE items SET archived = 1, fav = 0, deleted_at = ?, del_barcode = barcode, del_pack_barcode = pack_barcode,
+     barcode = NULL, pack_barcode = NULL WHERE id = ?`,
+    [now, id],
   );
+}
+
+export const DELETED_DAYS = 30;
+export const listDeleted = (db: Db) =>
+  db.getAllAsync<Item>('SELECT * FROM items WHERE archived = 1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC', []);
+
+/** Brings a deleted item back. Its barcodes return unless another item uses them now. */
+export async function restoreItem(db: Db, id: number) {
+  const it = await db.getFirstAsync<{ del_barcode: string | null; del_pack_barcode: string | null }>(
+    'SELECT del_barcode, del_pack_barcode FROM items WHERE id = ? AND archived = 1', [id]);
+  if (!it) return;
+  const free = async (code: string | null) => (code && !(await findByBarcode(db, code)) ? code : null);
+  await db.runAsync(
+    'UPDATE items SET archived = 0, deleted_at = NULL, barcode = ?, pack_barcode = ?, del_barcode = NULL, del_pack_barcode = NULL WHERE id = ?',
+    [await free(it.del_barcode), await free(it.del_pack_barcode), id]);
+}
+
+/** Items deleted more than 30 days ago lose their photos for good. Returns the photo files to remove. */
+export async function purgeDeleted(db: Db, now = Date.now()) {
+  const old = await db.getAllAsync<{ id: number; photo: string | null; thumb: string | null }>(
+    'SELECT id, photo, thumb FROM items WHERE archived = 1 AND deleted_at IS NOT NULL AND deleted_at < ?', [now - DELETED_DAYS * 86400000]);
+  for (const o of old) {
+    await db.runAsync('UPDATE items SET deleted_at = NULL, del_barcode = NULL, del_pack_barcode = NULL, photo = NULL, thumb = NULL WHERE id = ?', [o.id]);
+  }
+  return old.flatMap((o) => [o.photo, o.thumb]).filter((n): n is string => !!n);
 }
 
 export type PriceLine = { item: Item; pack: boolean; qty?: number; price?: number | null };

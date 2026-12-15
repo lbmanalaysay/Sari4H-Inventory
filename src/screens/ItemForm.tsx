@@ -124,9 +124,9 @@ export function ItemForm({ item, barcode, name, onClose, onSaved }: {
 
   const remove = async () => {
     if (!(await requirePin())) return;
-    if (!(await confirm('Delete this item?', `"${item!.name}" will be removed from your list. Past sales are kept.`, 'Delete'))) return;
+    if (!(await confirm('Delete this item?', `"${item!.name}" will be removed from your list. Past sales are kept, and you can bring it back from Recently deleted for 30 days.`, 'Delete'))) return;
     await removeItem(db, item!.id);
-    deletePhotos(...made.current, item!.photo, item!.thumb);
+    deletePhotos(...made.current);
     onClose();
   };
 

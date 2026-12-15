@@ -83,11 +83,11 @@ export function Page({ title, onClose, children, footer }: {
   );
 }
 
-type Ask = (title: string, message: string, ok?: string) => Promise<boolean>;
+type Ask = (title: string, message: string, ok?: string, safe?: string) => Promise<boolean>;
 const DialogCtx = createContext<{ confirm: Ask; notify(title: string, message: string): Promise<void> } | null>(null);
 export const useDialog = () => useContext(DialogCtx)!;
 
-interface Open { title: string; message: string; ok?: string; done(answer: boolean): void }
+interface Open { title: string; message: string; ok?: string; safe?: string; done(answer: boolean): void }
 function Dialog({ open, close }: { open: Open; close(answer: boolean): void }) {
   const { colors } = useApp();
   return (
@@ -96,7 +96,8 @@ function Dialog({ open, close }: { open: Open; close(answer: boolean): void }) {
         <ScrollView style={{ flexGrow: 0, backgroundColor: colors.bg, borderRadius: 18 }} contentContainerStyle={{ padding: 20, gap: 14 }}>
           <T size={24} bold>{open.title}</T>
           <T>{open.message}</T>
-          {open.ok ? (<><Btn kind="danger" label={open.ok} onPress={() => close(true)} /><Btn label="Cancel" onPress={() => close(false)} /></>)
+          {open.ok && open.safe ? (<><Btn kind="accent" height={68} label={open.safe} onPress={() => close(false)} /><Btn kind="danger" height={48} label={open.ok} onPress={() => close(true)} /></>)
+            : open.ok ? (<><Btn kind="danger" label={open.ok} onPress={() => close(true)} /><Btn label="Cancel" onPress={() => close(false)} /></>)
             : <Btn kind="accent" label="OK" onPress={() => close(true)} />}
         </ScrollView>
       </View>
@@ -106,8 +107,8 @@ function Dialog({ open, close }: { open: Open; close(answer: boolean): void }) {
 
 export function DialogProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState<Open | null>(null);
-  const confirm = useCallback<Ask>((title, message, ok = 'Yes') =>
-    new Promise((done) => setOpen({ title, message, ok, done })), []);
+  const confirm = useCallback<Ask>((title, message, ok = 'Yes', safe) =>
+    new Promise((done) => setOpen({ title, message, ok, safe, done })), []);
   const notify = useCallback((title: string, message: string) =>
     new Promise<void>((res) => setOpen({ title, message, done: () => res() })), []);
   return (
@@ -159,3 +160,21 @@ export const TitleRow = ({ title, help }: { title: string; help: string }) => (
     <HelpButton title={title} text={help} />
   </View>
 );
+
+/** One row of a clean table: the name takes the space, the numbers line up on the right. */
+export function TableRow({ cols, head, odd }: { cols: string[]; head?: boolean; odd?: boolean }) {
+  const { colors } = useApp();
+  return (
+    <View style={{ flexDirection: 'row', gap: 8, paddingVertical: 10, paddingHorizontal: 12, alignItems: 'center',
+      backgroundColor: head ? colors.picked : odd ? colors.card : undefined, borderBottomWidth: 1, borderColor: colors.border + '66' }}>
+      {cols.map((c, i) => (
+        <T key={i} bold={head || i === cols.length - 1} size={head ? 16 : 19} color={head ? colors.muted : undefined}
+          style={i === 0 ? { flex: 1 } : { minWidth: 80, textAlign: 'right' }}>{c}</T>
+      ))}
+    </View>
+  );
+}
+export const Table = ({ children }: { children: React.ReactNode }) => {
+  const { colors } = useApp();
+  return <View style={{ borderRadius: 14, overflow: 'hidden', borderWidth: 2, borderColor: colors.border }}>{children}</View>;
+};

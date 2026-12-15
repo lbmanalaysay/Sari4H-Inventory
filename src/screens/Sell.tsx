@@ -61,7 +61,7 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
   }, [last]);
   const undoLast = async () => {
     if (!last) return;
-    if (!(await confirm('Undo the last sale?', `The ${peso(last.total)} sale is cancelled and the items go back to your stock.`, 'Undo sale'))) return;
+    if (!(await confirm('Undo the last sale?', `The ${peso(last.total)} sale is cancelled and the items go back to your stock.`, 'Yes, undo the sale', 'Keep it'))) return;
     try { await voidSale(db, last.id); setLast(null); bump(); notify('Sale undone', 'The items are back in your stock.'); }
     catch (e) { notify('Could not undo', (e as Error).message); }
   };
@@ -154,9 +154,10 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
     : cart.map((line, index) => ({ kind: 'cart', line, index }));
   const needBackup = hasSales && (!settings.lastBackup || Date.now() - settings.lastBackup > 7 * 86400000);
 
+  const busySelling = cart.length > 0 && !search.trim(); // while selling, only what is needed stays on screen
   const header = (
     <View style={{ gap: 10, paddingBottom: 10 }}>
-      {today ? (
+      {today && !busySelling ? (
         <View accessibilityLabel="Today" style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8, backgroundColor: colors.card, borderRadius: 14, padding: 12 }}>
           <T size={15}>Today sales <T size={17} bold>{peso(today.sales)}</T></T>
           <T size={15}>Profit <T size={17} bold color={colors.go}>{peso(today.profit)}</T></T>
@@ -164,11 +165,11 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
           <HelpButton title="Selling" text="Scan an item or type its name, then tap CASH or UTANG. Tap Pictures to sell by tapping photos. Made a mistake? Tap Undo last sale for a few minutes after it." />
         </View>
       ) : null}
-      {last ? <Btn kind="danger" label={`Undo last sale (${peso(last.total)})`} onPress={undoLast} /> : null}
-      {needBackup ? (
+      {last && !busySelling ? <Btn kind="danger" label={`Undo last sale (${peso(last.total)})`} onPress={undoLast} /> : null}
+      {needBackup && !busySelling ? (
         <Pressable accessibilityRole="button" onPress={onOpenSettings}
           style={{ borderWidth: 3, borderColor: colors.warn, borderRadius: 14, padding: 12 }}>
-          <T bold color={colors.warn}>Back up your records. Tap here, then choose Back up now in Settings.</T>
+          <T bold color={colors.warn}>Time to back up. Tap here.</T>
         </Pressable>
       ) : null}
       {target ? (
@@ -177,17 +178,19 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
           <Btn label="Cancel this" onPress={() => setTarget(null)} />
         </View>
       ) : null}
-      <Btn kind="accent" height={66} label="Scan barcode" onPress={() => setScanning(true)} />
       <Row>
-        <Btn flex label="Pictures" onPress={() => setQuick(true)} />
-        <Btn flex label="Price check" onPress={() => setChecking(true)} />
-      </Row>
-      <Row>
-        <Btn flex label="Load and GCash" onPress={() => setLoadOpen(true)} />
-        <Btn flex label={pendingN ? `Pending (${pendingN})` : 'Pending'} onPress={() => setPendingOpen(true)} />
+        <View style={{ flex: 2 }}><Btn kind="accent" height={66} label="Scan barcode" onPress={() => setScanning(true)} /></View>
+        <Btn flex height={66} label="Pictures" onPress={() => setQuick(true)} />
       </Row>
       <Field label="Search item" value={search} onChangeText={setSearch} placeholder="Type item name" selectTextOnFocus={false} />
       {searching ? <Btn label="Close search" onPress={() => setSearch('')} /> : null}
+      {!busySelling ? (
+        <Row>
+          <Btn flex height={50} label="Price check" onPress={() => setChecking(true)} />
+          <Btn flex height={50} label="Load, GCash" onPress={() => setLoadOpen(true)} />
+          <Btn flex height={50} label={pendingN ? `Pending (${pendingN})` : 'Pending'} onPress={() => setPendingOpen(true)} />
+        </Row>
+      ) : null}
     </View>
   );
 
@@ -221,15 +224,16 @@ export function Sell({ cart, setCart, target, setTarget, onOpenSettings }: {
         )} />
       {!searching && cart.length ? (
         <View style={{ padding: 16, gap: 10, backgroundColor: colors.bg }}>
-          <T size={22}>Total <T size={34} bold>{peso(total)}</T></T>
-          <Btn label="Take out last item" onPress={() => setCart((old) => old.slice(0, -1))} />
-          <T size={14} color={colors.muted}>Tap an item above to change or remove it.</T>
           <Row>
-            <Btn label="Clear" onPress={async () => { if (await confirm('Clear cart?', 'All items in the cart will be removed.', 'Clear')) setCart([]); }} />
-            <Btn flex kind="go" height={64} label="CASH" onPress={() => setPaying(true)} />
-            <Btn flex kind="danger" height={64} label={target ? 'ADD UTANG' : 'UTANG'} onPress={() => (target ? charge(target) : setPicking(true))} />
+            <Btn flex height={48} label="Take out last" onPress={() => setCart((old) => old.slice(0, -1))} />
+            <Btn flex height={48} label="Clear" onPress={async () => { if (await confirm('Clear cart?', 'All items in the cart will be removed.', 'Yes, clear', 'Keep it')) setCart([]); }} />
+            {!target ? <Btn flex height={48} label="Pending" onPress={() => setHolding(true)} /> : null}
           </Row>
-          {!target ? <Btn label="PENDING (not paid yet)" onPress={() => setHolding(true)} /> : null}
+          <T size={22}>Total <T size={34} bold>{peso(total)}</T></T>
+          <Row>
+            <Btn flex kind="go" height={68} label="CASH" onPress={() => setPaying(true)} />
+            <Btn flex kind="danger" height={68} label={target ? 'ADD UTANG' : 'UTANG'} onPress={() => (target ? charge(target) : setPicking(true))} />
+          </Row>
         </View>
       ) : null}
 

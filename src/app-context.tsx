@@ -23,11 +23,12 @@ export interface Settings {
   gcashPct: number; // extra percent on GCash cash in / out
   minBelow: number; // centavos: amounts up to this get at least the minimum margin
   minMargin: number; // centavos
+  autoRaise: boolean; // raise the selling price by itself when a restock shows a higher cost
 }
 const DEFAULTS: Settings = {
   dark: true, textStep: 1, buttonStep: 1, sound: true, vibrate: true,
   loadMarkup: 0, feeStep: 50000, feePerStep: 0, remindDays: 30, expiryDays: 30, lastBackup: 0,
-  setupDone: false, holdPending: true, loadPct: 0, gcashPct: 0, minBelow: 0, minMargin: 0,
+  setupDone: false, holdPending: true, loadPct: 0, gcashPct: 0, minBelow: 0, minMargin: 0, autoRaise: false,
 };
 
 const darkColors = {

@@ -130,10 +130,14 @@ export function Settings() {
       <Btn kind={s.holdPending ? 'picked' : 'plain'} label={s.holdPending ? 'Pending orders hold the stock: Yes' : 'Pending orders hold the stock: No'} onPress={() => update({ holdPending: !s.holdPending })} />
       <T size={15} color={colors.muted}>Yes: items set aside are taken off the stock until paid or cancelled.</T>
 
+      <T size={22} bold style={{ marginTop: 10 }}>Stock costs</T>
+      <Btn kind={s.autoRaise ? 'picked' : 'plain'} label={s.autoRaise ? 'Raise the price by itself: Yes' : 'Raise the price by itself: No'} onPress={() => update({ autoRaise: !s.autoRaise })} />
+      <T size={15} color={colors.muted}>When added stock costs more, Yes raises the selling price to keep your margin. No asks you first.</T>
+
       </Group>
       <Group title="Safety and backup">
       <T size={22} bold style={{ marginTop: 10 }}>PIN</T>
-      <T color={colors.muted}>A PIN is asked before opening Reports, cancelling sales, payments or load, deleting items, and restoring a backup.</T>
+      <T color={colors.muted}>A PIN is asked before opening Reports, cancelling old sales, payments or load, deleting items, and restoring a backup.</T>
       {hasPin ? (
         <Row>
           <Btn flex label="Change PIN" onPress={async () => { if (await requirePin()) setPinPage(true); }} />
